@@ -420,6 +420,11 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
         [{ creatorType: "editor", name: "Bulk Editors" }],
         [{ creatorType: "editor", name: "Bulk Editors" }],
       ]);
+      const creatorsDone = await ok("zotero_update_item", { item_keys: [one, two], creators: [{ creator_type: "editor", name: "Bulk Editors" }] });
+      expect(creatorsDone.text).toMatch(/^Updated 2 items \(0 field changes, creators replaced\)\n\n/);
+      for (const key of [one, two]) {
+        expect(((await ok("zotero_get_item", { item_key: key })).data as { creators: unknown[] }).creators).toEqual([{ creatorType: "editor", name: "Bulk Editors" }]);
+      }
 
       // One ineligible key refuses the whole call.
       const refused = await tool("zotero_update_item", { item_keys: [target, noteKey], fields: { publisher: "Never" } });
@@ -459,6 +464,15 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       await ok("zotero_set_related", { item_keys: [one, two], remove: [target] });
       expect(await related(one)).toEqual([]);
       expect(await related(target)).toEqual([]);
+
+      // Mixed: one item is already linked, the other is not.
+      await ok("zotero_set_related", { item_key: one, add: [target] });
+      const mixed = await ok("zotero_set_related", { item_keys: [one, two], add: [target] });
+      expect(mixed.text).toMatch(/^Updated related items of 2 items \(1 linked, 0 unlinked\)\n\n/);
+      expect((mixed.data as { items: Array<{ add: string[]; unchanged: string[] }> }).items.map((i) => [i.add.length, i.unchanged.length])).toEqual([[0, 1], [1, 0]]);
+      await ok("zotero_set_related", { item_keys: [one, two], remove: [target] });
+      expect(await related(one)).toEqual([]);
+      expect(await related(two)).toEqual([]);
     });
 
     it("adds the same note under several parents, or none", async () => {
