@@ -708,7 +708,12 @@ export const addNote = defineTool({
     // atMostOne guarantees at most one parent field; the type can't say so.
     const parentKeys = args.parent_item_keys ? [...new Set(args.parent_item_keys)] : args.parent_item_key ? [args.parent_item_key] : [];
     if (parentKeys.length && args.collection_keys?.length) {
-      throw new ToolError("A child note can't be in collections; give parent_item_key or collection_keys, not both");
+      // Name the field the caller actually gave; with parent_item_key the message is unchanged.
+      throw new ToolError(
+        args.parent_item_keys
+          ? "A child note can't be in collections; give parent_item_keys or collection_keys, not both"
+          : "A child note can't be in collections; give parent_item_key or collection_keys, not both",
+      );
     }
     // Every parent is fetched and checked before anything is created, so one bad key refuses the whole call.
     const parents = parentKeys.map((k) => {
