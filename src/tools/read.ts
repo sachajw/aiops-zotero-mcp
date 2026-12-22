@@ -367,7 +367,7 @@ export const cite = defineTool({
       );
       return { summary: `${args.kind} in ${style.title}, ${args.format}:\n\n${output.trim()}` };
     } finally {
-      engine.free();
+      engine.free?.();
     }
   },
 });

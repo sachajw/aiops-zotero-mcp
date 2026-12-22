@@ -102,7 +102,8 @@ declare namespace ZoteroAPI {
   }
 
   interface CiteProc {
-    free(): void;
+    /** Zotero 11's citation engine has no free. */
+    free?(): void;
   }
 
   interface Style {
