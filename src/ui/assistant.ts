@@ -6,60 +6,34 @@
  * only after the user clicks Apply. Model and document text is rendered with textContent only:
  * this is a privileged window, so it must never be parsed as markup.
  */
-import {
-  type CollectionSuggestion,
-  type RelatedCandidate,
-  type RelatedSuggestion,
-  type TagProposal,
-  collectionsRequest,
-  parseCollectionProposal,
-  parseRelatedProposal,
-  parseSummary,
-  parseTagProposal,
-  relatedRequest,
-  summaryNote,
-  summaryRequest,
-  tagsRequest,
-} from "../assistant/actions.js";
-import { CancelledError, send } from "../assistant/transport.js";
+import { CancelledError } from "../assistant/transport.js";
 import {
   actionSettings,
-  collectionChoices,
-  collectionKeysOf,
-  itemContext,
-  libraryTags,
-  relatedCandidates,
   listBackends,
   providers,
   removeBackend,
   saveBackend,
   testConnection,
-  transportDeps,
 } from "../assistant/zotero.js";
 import { runTool } from "../mcp/runner.js";
 import type { ToolDefinition } from "../mcp/tool.js";
 import { writeTools } from "../tools/write.js";
 import { collectionPath } from "../zotero/library.js";
+import {
+  type ActionKind,
+  RUNNING_LABEL,
+  computeAction,
+  eligible,
+  summaryNoteArgs,
+} from "./actions.js";
 import { itemChatConfig, mountChat, stopAllChats, unmountChat, watchDeletions } from "./chat.js";
 import { backendSummary, button, checkbox, el } from "./dom.js";
+import { onStateChange, setState, states } from "./state.js";
 import { closeLibraryAssistant, openLibraryAssistant } from "./window.js";
-
-type ActionKind = "summary" | "tags" | "collections" | "related";
-
-type PaneState =
-  | { status: "running"; kind: ActionKind; label: string; cancel?: () => void }
-  | { status: "error"; kind: ActionKind; message: string }
-  | { status: "summary"; note: string; model: string; backend: string }
-  | { status: "tags"; proposal: TagProposal; model: string; backend: string }
-  | { status: "collections"; suggestions: CollectionSuggestion[]; model: string; backend: string }
-  | { status: "related"; suggestions: RelatedSuggestion[]; model: string; backend: string }
-  | { status: "applying"; message: string }
-  | { status: "done"; message: string };
 
 const FTL = "aiops-zotero-mcp.ftl";
 const WRITE_TOOLS: ReadonlyMap<string, ToolDefinition> = new Map(writeTools.map((t) => [t.name, t as unknown as ToolDefinition]));
 
-const states = new Map<number, PaneState>();
 const mounts = new Map<HTMLElement, { itemID: number; doc: Document }>();
 let sectionKey: string | false = false;
 let menuID: string | false = false;
@@ -67,25 +41,10 @@ let toolsMenuID: string | false = false;
 let collectionMenuID: string | false = false;
 let prefPaneID: string | undefined;
 
+// A state change anywhere (the pane itself, or the bulk window) redraws every mounted body showing the item.
+onStateChange((itemID) => { for (const [body, mount] of mounts) if (mount.itemID === itemID) render(body, mount.doc, itemID); });
+
 // ------------------------------------------------------------------ actions
-
-function eligible(item: ZoteroAPI.Item | undefined): item is ZoteroAPI.Item {
-  return Boolean(item && !item.deleted && (item.isRegularItem() || (item.isAttachment() && item.isTopLevelItem())));
-}
-
-function setState(itemID: number, state: PaneState): void {
-  states.set(itemID, state);
-  for (const [body, mount] of mounts) {
-    if (mount.itemID === itemID) render(body, mount.doc, itemID);
-  }
-}
-
-const RUNNING_LABEL: Record<ActionKind, string> = {
-  summary: "Summarising",
-  tags: "Suggesting tags",
-  collections: "Suggesting collections",
-  related: "Looking for related items",
-};
 
 export async function runAction(item: ZoteroAPI.Item, kind: ActionKind): Promise<void> {
   if (states.get(item.id)?.status === "running") return;
@@ -94,41 +53,11 @@ export async function runAction(item: ZoteroAPI.Item, kind: ActionKind): Promise
     const settings = await actionSettings();
     const where = `${settings.model} via ${settings.backend.label}`;
     setState(item.id, { status: "running", kind, label: `${RUNNING_LABEL[kind]} with ${where}…` });
-    const ctx = await itemContext(item, settings.contextChars);
-    let candidates: RelatedCandidate[] = [];
-    const request =
-      kind === "summary"
-        ? summaryRequest(ctx, settings.model, settings.maxTokens)
-        : kind === "tags"
-          ? tagsRequest(ctx, await libraryTags(item.libraryID), settings.model, settings.maxTokens)
-          : kind === "collections"
-            ? collectionsRequest(ctx, collectionChoices(item.libraryID), settings.model, settings.maxTokens)
-            : relatedRequest(ctx, (candidates = await relatedCandidates(item)), settings.model, settings.maxTokens);
-    if (kind === "related" && !candidates.length) {
-      setState(item.id, { status: "related", suggestions: [], model: settings.model, backend: settings.backend.label });
-      return;
-    }
-    const message = await send(transportDeps(), settings.backend, request, {
-      timeoutSeconds: settings.timeoutSeconds,
-      onCancel: (cancel) => {
-        const s = states.get(item.id);
-        if (s?.status === "running") setState(item.id, { ...s, cancel });
-      },
+    const result = await computeAction(item, kind, settings, (cancel) => {
+      const s = states.get(item.id);
+      if (s?.status === "running") setState(item.id, { ...s, cancel });
     });
-    const meta = { model: message.model ?? settings.model, backend: settings.backend.label };
-    if (kind === "summary") {
-      const note = summaryNote(parseSummary(message), { ...meta, date: new Date().toISOString().slice(0, 10), ctx });
-      setState(item.id, { status: "summary", note, ...meta });
-    } else if (kind === "tags") {
-      const proposal = parseTagProposal(message, await libraryTags(item.libraryID), ctx.tags);
-      setState(item.id, { status: "tags", proposal, ...meta });
-    } else if (kind === "collections") {
-      const suggestions = parseCollectionProposal(message, collectionChoices(item.libraryID), collectionKeysOf(item));
-      setState(item.id, { status: "collections", suggestions, ...meta });
-    } else {
-      const suggestions = parseRelatedProposal(message, candidates, [item.key, ...item.relatedItems]);
-      setState(item.id, { status: "related", suggestions, ...meta });
-    }
+    setState(item.id, result);
   } catch (error) {
     if (error instanceof CancelledError) {
       states.delete(item.id);
@@ -207,9 +136,7 @@ function render(body: HTMLElement, doc: Document, itemID: number): void {
       break;
     case "summary": {
       panel.append(by(state), el(doc, "div", state.note, "white-space: pre-wrap; user-select: text;"));
-      const args = item.isRegularItem()
-        ? { text: state.note, parent_item_key: item.key, library_id: item.libraryID }
-        : { text: state.note, collection_keys: collectionKeysOf(item), library_id: item.libraryID };
+      const args = summaryNoteArgs(item, state.note);
       panel.append(
         el(doc, "div"),
         button(doc, "Save as note", () => void apply(itemID, "zotero_add_note", args, "Saved the summary as a note.")),
