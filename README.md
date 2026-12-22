@@ -48,7 +48,7 @@ Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT lic
 | `zotero_rename_attachment` | Title and/or file name; never overwrites |
 | `zotero_set_collections` / `zotero_set_tags` | Add/remove collections or tags on many items, all or nothing |
 | `zotero_set_related` | Link or unlink items in Zotero's Related section, both ways, as Zotero's Related box does. With `item_keys`, every listed item (up to 100) gets the same links |
-| `zotero_add_note` | Child or standalone note, from plain text or HTML |
+| `zotero_add_note` | Child or standalone note, from plain text or HTML. With `parent_item_keys`, the same note under each of up to 100 items |
 | `zotero_trash_items` / `zotero_restore_items` | Items (with their children) to/from the trash |
 
 Items, collections and attachments are addressed by their 8-character Zotero keys. Tools reject arguments they don't define, so a misspelled parameter is an error rather than silently ignored. Paged tools return `hasMore` and `nextOffset`. Full reference and worked examples: [docs/usage.md](docs/usage.md).

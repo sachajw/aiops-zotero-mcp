@@ -353,6 +353,7 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
 
   describe("many items at once", () => {
     const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment", "zotero_update_item", "zotero_set_related"];
+    const KEY = /^[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}$/;
     const bulk: string[] = [];
     let reportKey = "";
     let noteKey = "";
@@ -460,6 +461,36 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       expect(await related(target)).toEqual([]);
     });
 
+    it("adds the same note under several parents, or none", async () => {
+      const parents = bulk;
+      const dry = await ok("zotero_add_note", { parent_item_keys: parents, text: "Shared note", dry_run: true });
+      expect(dry.text).toMatch(/^Dry run, nothing changed\. Would add 3 notes\n\n/);
+      expect(dry.data).toEqual({ parentKeys: parents, collectionKeys: [], chars: 11 });
+
+      const done = await ok("zotero_add_note", { parent_item_keys: parents, text: "Shared note" });
+      expect(done.text).toMatch(/^Added 3 notes\n\n/);
+      expect(done.data).toEqual({ parentKeys: parents, noteKeys: [expect.stringMatching(KEY), expect.stringMatching(KEY), expect.stringMatching(KEY)], chars: 11 });
+      for (const key of parents) {
+        const notes = await ok("zotero_list_notes", { item_key: key });
+        expect((notes.data as Array<{ text: string }>).map((n) => n.text)).toContain("Shared note");
+      }
+
+      // One ineligible parent refuses the whole call, and nothing is created.
+      const mixed = await tool("zotero_add_note", { parent_item_keys: [reportKey, noteKey], text: "Never" });
+      expect(mixed.isError).toBe(true);
+      expect(mixed.text).toMatch(/notes go under regular items/);
+      expect(((await ok("zotero_list_notes", { item_key: reportKey })).data as unknown[]).length).toBe(0);
+
+      const withCollections = await tool("zotero_add_note", { parent_item_keys: [reportKey], collection_keys: [collectionKey], text: "Never" });
+      expect(withCollections.text).toMatch(/can't be in collections/);
+
+      // Neither parent field: still a standalone note.
+      const standalone = await ok("zotero_add_note", { text: "Standalone bulk note" });
+      const made = /^Added note (\w{8})\n\n/.exec(standalone.text)?.[1];
+      expect(made).toMatch(KEY);
+      if (made) created.push(made);
+    });
+
     it("gives item_key or item_keys, never both", async () => {
       for (const name of NEVER_BOTH) {
         for (const args of [{}, { item_key: bulk[0], item_keys: bulk[1] }]) {
@@ -470,6 +501,8 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       }
       const tooMany = await tool("zotero_get_item", { item_keys: Array.from({ length: 21 }, () => bulk[0]) });
       expect(tooMany.isError).toBe(true);
+      const both = await tool("zotero_add_note", { text: "x", parent_item_key: bulk[0], parent_item_keys: bulk[1] });
+      expect(both.text).toMatch(/Give parent_item_key or parent_item_keys, not both/);
     });
   });
 });

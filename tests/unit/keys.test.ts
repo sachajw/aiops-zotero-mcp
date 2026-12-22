@@ -79,3 +79,14 @@ describe.each(ONE_OR_MANY)("%s", (name) => {
     expect(tool(name).input.safeParse({ item_key: K, extra: 1 }).success).toBe(false);
   });
 });
+
+it("zotero_add_note takes one parent, many parents, or none", () => {
+  const input = tool("zotero_add_note").input;
+  expect(input.safeParse({ text: "x" }).success).toBe(true);
+  expect(input.safeParse({ text: "x", parent_item_key: K }).success).toBe(true);
+  expect(input.safeParse({ text: "x", parent_item_keys: keys(100) }).success).toBe(true);
+  expect(input.safeParse({ text: "x", parent_item_keys: keys(101) }).success).toBe(false);
+  expect(messages(input.safeParse({ text: "x", parent_item_key: K, parent_item_keys: [K] }))).toContain("Give parent_item_key or parent_item_keys, not both");
+  // Allowed by the schema; the tool refuses a parent together with collections.
+  expect(input.safeParse({ text: "x", parent_item_keys: [K], collection_keys: [K] }).success).toBe(true);
+});

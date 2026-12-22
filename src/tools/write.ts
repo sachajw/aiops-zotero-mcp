@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ToolError, defineTool } from "../mcp/tool.js";
 import {
+  atMostOne,
   attachmentView,
   count,
   collectionView,
@@ -17,6 +18,7 @@ import {
   zKey,
   zKeys,
   zLibraryID,
+  zParentKeys,
 } from "../zotero/library.js";
 import { suspender } from "../zotero/suspend.js";
 
@@ -676,35 +678,60 @@ export const setRelated = defineTool({
   },
 });
 
+/** One unsaved note: under parent when given, otherwise standalone in collections. Shared by the one-parent and many-parent paths. */
+function noteFor(html: string, parent: ZoteroAPI.Item | undefined, collections: ZoteroAPI.Collection[], libraryID: number): ZoteroAPI.Item {
+  const note = new Zotero.Item("note");
+  note.libraryID = libraryID;
+  if (parent) note.parentKey = parent.key;
+  note.setNote(html);
+  for (const c of collections) note.addToCollection(c.id);
+  return note;
+}
+
 export const addNote = defineTool({
   name: "zotero_add_note",
   title: "Add note",
   description: "Add a note: a child note under parent_item_key, or a standalone note (optionally in collections). Text is plain text unless format is html.",
-  input: z.object({
-    text: z.string().min(1).max(200_000),
-    format: z.enum(["text", "html"]).default("text"),
-    parent_item_key: zKey.optional(),
-    collection_keys: z.array(zKey).max(50).optional(),
-    dry_run: zDryRun,
-    library_id: zLibraryID,
-  }),
+  input: z
+    .object({
+      text: z.string().min(1).max(200_000),
+      format: z.enum(["text", "html"]).default("text"),
+      ...zParentKeys,
+      collection_keys: z.array(zKey).max(50).optional(),
+      dry_run: zDryRun,
+      library_id: zLibraryID,
+    })
+    .superRefine(atMostOne("parent_item_key", "parent_item_keys")),
   annotations: WRITE,
   async run(args) {
     const libraryID = libraryOf(args.library_id, { write: true });
-    if (args.parent_item_key && args.collection_keys?.length) {
+    // atMostOne guarantees at most one parent field; the type can't say so.
+    const parentKeys = args.parent_item_keys ? [...new Set(args.parent_item_keys)] : args.parent_item_key ? [args.parent_item_key] : [];
+    if (parentKeys.length && args.collection_keys?.length) {
       throw new ToolError("A child note can't be in collections; give parent_item_key or collection_keys, not both");
     }
-    const parent = args.parent_item_key ? getItem(libraryID, args.parent_item_key) : undefined;
-    if (parent && !parent.isRegularItem()) throw new ToolError(`${parent.key} is a ${parent.itemType}; notes go under regular items`);
+    // Every parent is fetched and checked before anything is created, so one bad key refuses the whole call.
+    const parents = parentKeys.map((k) => {
+      const parent = getItem(libraryID, k);
+      if (!parent.isRegularItem()) throw new ToolError(`${parent.key} is a ${parent.itemType}; notes go under regular items`);
+      return parent;
+    });
     const collections = (args.collection_keys ?? []).map((k) => getCollection(libraryID, k));
     const html = args.format === "html" ? args.text : textToNoteHtml(args.text);
-    const plan = { parentKey: parent?.key ?? null, collectionKeys: collections.map((c) => c.key), chars: args.text.length };
+    if (args.parent_item_keys) {
+      // The same note under each parent. All or nothing: created inside one transaction, so a failed
+      // save rolls the whole call back. Creating notes isn't undoable in Zotero, so no undo action.
+      const plan = { parentKeys, collectionKeys: [], chars: args.text.length };
+      if (args.dry_run) return dryRunResult(`Would add ${count(parents.length, "note")}`, plan);
+      const notes = parents.map((parent) => noteFor(html, parent, collections, libraryID));
+      await Zotero.DB.executeTransaction(async () => {
+        for (const note of notes) await note.save();
+      });
+      return { summary: `Added ${count(notes.length, "note")}`, data: { parentKeys, noteKeys: notes.map((n) => n.key), chars: args.text.length } };
+    }
+    const plan = { parentKey: parents[0]?.key ?? null, collectionKeys: collections.map((c) => c.key), chars: args.text.length };
     if (args.dry_run) return dryRunResult("Would add a note", plan);
-    const note = new Zotero.Item("note");
-    note.libraryID = libraryID;
-    if (parent) note.parentKey = parent.key;
-    note.setNote(html);
-    for (const c of collections) note.addToCollection(c.id);
+    const note = noteFor(html, parents[0], collections, libraryID);
     await note.saveTx();
     return { summary: `Added note ${note.key}`, data: plan };
   },

@@ -201,7 +201,7 @@ Required parameters are marked \*. Defaults in brackets. Every tool also takes `
 | `zotero_set_collections` | `item_keys`\*, `add` [], `remove` [] |
 | `zotero_set_tags` | `item_keys`\*, `add` [], `remove` [] |
 | `zotero_set_related` | `item_key`\* \| `item_keys`\* (up to 100, the same links on each), `add` [], `remove` [] (keys of items to link or unlink; both ways, same library) |
-| `zotero_add_note` | `text`\*, `format` [`text`] \| `html`, `parent_item_key`, `collection_keys` |
+| `zotero_add_note` | `text`\*, `format` [`text`] \| `html`, `parent_item_key` \| `parent_item_keys` (up to 100, the same note under each), `collection_keys` |
 | `zotero_trash_items` | `item_keys`\* |
 | `zotero_restore_items` | `item_keys`\* |
 | `zotero_trash_collection` | `collection_key`\* |
