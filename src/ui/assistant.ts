@@ -26,6 +26,7 @@ import {
   eligible,
   summaryNoteArgs,
 } from "./actions.js";
+import { BULK_MAX_ITEMS, closeBulkAssistant, isBulkRunning, openBulkAssistant } from "./bulk.js";
 import { itemChatConfig, mountChat, stopAllChats, unmountChat, watchDeletions } from "./chat.js";
 import { backendSummary, button, checkbox, el } from "./dom.js";
 import { onStateChange, setState, states } from "./state.js";
@@ -220,14 +221,23 @@ function menuItem(l10nID: string, kind: ActionKind): ZoteroUI.MenuData {
     onShowing: (_event, ctx) => {
       const items = ctx.items ?? [];
       ctx.setEnabled(
-        items.length === 1 &&
-          eligible(items[0]) &&
-          (kind !== "collections" || items[0].isTopLevelItem()) &&
-          (kind !== "related" || items[0].isRegularItem()),
+        !isBulkRunning() &&
+          items.length >= 1 &&
+          items.length <= BULK_MAX_ITEMS &&
+          items.some((item) => eligible(item)) &&
+          // The action's condition holds for every item: a selection with a child note never
+          // opens Suggest collection, one with a non-regular item never opens Suggest related.
+          (kind !== "collections" || items.every((item) => item.isTopLevelItem())) &&
+          (kind !== "related" || items.every((item) => item.isRegularItem())),
       );
     },
     onCommand: (_event, ctx) => {
-      const item = ctx.items?.[0];
+      const items = ctx.items ?? [];
+      if (items.length > 1) {
+        openBulkAssistant(kind, items);
+        return;
+      }
+      const item = items[0];
       if (!eligible(item)) return;
       revealSection();
       void runAction(item, kind);
@@ -330,6 +340,7 @@ export function registerAssistant(pluginID: string, rootURI: string): void {
 }
 
 export function unregisterAssistant(): void {
+  closeBulkAssistant();
   stopAllChats();
   for (const state of states.values()) if (state.status === "running") state.cancel?.();
   states.clear();
