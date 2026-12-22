@@ -2,8 +2,9 @@
  * The bulk run: one Assistant action over the selected items, a few requests in flight at a time,
  * with a Stop button. The drawing lives in bulk-view.ts; this module owns the run and the window's
  * life. Each result is stored with setState, the very object the row keeps, so the item's pane
- * shows it too. Ticking and applying come in later tasks. Nothing may touch Zotero at module load:
- * this file is loaded when the plugin starts.
+ * shows it too; the rows' tick boxes, Select all, Select none and Discard are drawn there, and
+ * applying comes in a later task. Nothing may touch Zotero at module load: this file is loaded
+ * when the plugin starts.
  */
 import { type BatchJob, type BatchOutcome, runBatch } from "../assistant/batch.js";
 import { CancelledError } from "../assistant/transport.js";

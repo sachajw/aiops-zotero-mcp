@@ -1,13 +1,15 @@
 /**
- * The bulk window's drawing: the title, the status line, the Stop button and one block per item,
- * redrawn from the run's view on every change (bulk.ts owns the run and tells this module when to
- * draw). Model and document text is rendered with textContent only: this is a privileged window,
- * so it must never be parsed as markup.
+ * The bulk window's drawing: the title, the status line, the Stop button while the run is in
+ * flight, the blocks' tick boxes and the finished run's Select all, Select none and Discard, and
+ * one block per item, redrawn from the run's view on every change (bulk.ts owns the run and tells
+ * this module when to draw). Model and document text is rendered with textContent only: this is a
+ * privileged window, so it must never be parsed as markup.
  */
 import { type BatchOutcome } from "../assistant/batch.js";
 import { count } from "../zotero/library.js";
 import { type ActionKind, type ActionResult } from "./actions.js";
-import { button, el } from "./dom.js";
+import { button, checkbox, el } from "./dom.js";
+import { deleteState, states } from "./state.js";
 
 const ACTION_TITLE: Record<ActionKind, string> = {
   summary: "Summarise",
@@ -35,12 +37,22 @@ export interface BulkRunView {
   finished: boolean;
 }
 
+/** One tickable suggestion in a block: the box drawn for it and the value it carries. */
+interface Box {
+  input: HTMLInputElement;
+  /** Tags: the tag. Collections and related: the target's key. Summary: the note's text. */
+  value: string;
+}
+
 interface Parts {
   title: HTMLElement;
   status: HTMLElement;
   from: HTMLElement;
-  stop: HTMLButtonElement;
+  /** The Stop button while the run is in flight; Select all, Select none and Discard once it has finished. */
+  controls: HTMLElement;
   rows: HTMLElement;
+  /** Per item, the boxes its block currently shows; rebuilt every time the row is drawn. */
+  boxes: Box[][];
 }
 
 /** The elements each run drew into; dropped when the window closes, so the closed document can go. */
@@ -55,16 +67,17 @@ export function buildInto(root: HTMLElement, run: BulkRunView, onStop: () => voi
   status.id = "aiops-bulk-status";
   const from = el(doc, "div", undefined, "opacity: 0.7;");
   from.hidden = true;
-  const stop = button(doc, "Stop", onStop);
+  const controls = el(doc, "div");
+  controls.append(button(doc, "Stop", onStop));
   const rows = el(doc, "div");
   rows.id = "aiops-bulk-rows";
-  root.replaceChildren(title, status, from, stop, rows);
+  root.replaceChildren(title, status, from, controls, rows);
   for (const item of run.items) {
     const row = el(doc, "div", undefined, "margin-bottom: 12px;");
     row.dataset.itemKey = item.key;
     rows.append(row);
   }
-  parts.set(run, { title, status, from, stop, rows });
+  parts.set(run, { title, status, from, controls, rows, boxes: run.items.map(() => []) });
   renderRun(run);
 }
 
@@ -73,15 +86,35 @@ export function releaseRun(run: BulkRunView | undefined): void {
   if (run) parts.delete(run);
 }
 
+/** What is ticked in a finished run, one entry per item with at least one box ticked: the input Task 6's apply step plans with. */
+export interface TickedRow {
+  itemID: number;
+  key: string;
+  /** Summary: the note's text. Tags, collections, related: the ticked values, in row order. */
+  value: string[];
+}
+
+/** The ticked boxes of the run's drawn blocks, in selection order; items with nothing ticked are left out. */
+export function tickedOf(run: BulkRunView): TickedRow[] {
+  const p = parts.get(run);
+  if (!p) return [];
+  const ticked: TickedRow[] = [];
+  run.items.forEach((item, index) => {
+    const value = (p.boxes[index] ?? []).filter((box) => box.input.checked).map((box) => box.value);
+    if (value.length) ticked.push({ itemID: item.id, key: item.key, value });
+  });
+  return ticked;
+}
+
 export function renderRun(run: BulkRunView): void {
   const p = parts.get(run);
   if (!p) return;
   const doc = p.rows.ownerDocument;
   p.title.textContent = `Assistant: ${ACTION_TITLE[run.kind]} on ${count(run.items.length, "item")}`;
   renderStatus(run, p);
-  // Stop is only for a run in progress: gone once the run has finished.
-  if (run.finished) p.stop.remove();
+  // The rows first: what the finished controls show depends on the boxes the rows now contain.
   run.items.forEach((_item, index) => renderRow(run, p, doc, index));
+  if (run.finished) renderFinishedControls(run, p, doc);
 }
 
 function renderStatus(run: BulkRunView, p: Parts): void {
@@ -125,6 +158,8 @@ function renderStatus(run: BulkRunView, p: Parts): void {
 function renderRow(run: BulkRunView, p: Parts, doc: Document, index: number): void {
   const row = p.rows.children[index] as HTMLElement | undefined;
   if (!row) return;
+  const boxes: Box[] = [];
+  p.boxes[index] = boxes;
   row.replaceChildren();
   row.style.opacity = "";
   row.append(el(doc, "div", run.items[index].getDisplayTitle(), "font-weight: 600;"));
@@ -145,15 +180,19 @@ function renderRow(run: BulkRunView, p: Parts, doc: Document, index: number): vo
       row.append(el(doc, "div", "Stopped"));
       break;
     case "done":
-      renderResult(doc, row, outcome.value);
+      renderResult(doc, row, outcome.value, boxes);
       break;
   }
 }
 
-/** The item's text: the summary, or each tag, collection path or related title on its own line. */
-function renderResult(doc: Document, row: HTMLElement, result: ActionResult): void {
+/** The item's result: the summary text with a Save as note box, or one box per tag, collection
+ * path or related item, with the pane's labels and defaults. */
+function renderResult(doc: Document, row: HTMLElement, result: ActionResult, boxes: Box[]): void {
   if (result.status === "summary") {
     row.append(el(doc, "div", result.note, "white-space: pre-wrap; user-select: text;"));
+    const save = checkbox(doc, "Save as note", true);
+    boxes.push({ input: save.input, value: result.note });
+    row.append(save.row);
     return;
   }
   if (result.status === "tags") {
@@ -162,8 +201,16 @@ function renderResult(doc: Document, row: HTMLElement, result: ActionResult): vo
       row.append(el(doc, "div", NOTHING_SUGGESTED.tags));
       return;
     }
-    for (const tag of existing) row.append(el(doc, "div", tag));
-    for (const tag of proposedNew) row.append(el(doc, "div", `${tag} (new tag)`));
+    for (const tag of existing) {
+      const box = checkbox(doc, tag, true);
+      boxes.push({ input: box.input, value: tag });
+      row.append(box.row);
+    }
+    for (const tag of proposedNew) {
+      const box = checkbox(doc, tag, false, "(new tag)");
+      boxes.push({ input: box.input, value: tag });
+      row.append(box.row);
+    }
     return;
   }
   if (result.status === "collections") {
@@ -171,12 +218,54 @@ function renderResult(doc: Document, row: HTMLElement, result: ActionResult): vo
       row.append(el(doc, "div", NOTHING_SUGGESTED.collections));
       return;
     }
-    for (const suggestion of result.suggestions) row.append(el(doc, "div", suggestion.path));
+    result.suggestions.forEach((suggestion, i) => {
+      const box = checkbox(doc, suggestion.path, i === 0, suggestion.reason ? `: ${suggestion.reason}` : "");
+      boxes.push({ input: box.input, value: suggestion.key });
+      row.append(box.row);
+    });
     return;
   }
   if (!result.suggestions.length) {
     row.append(el(doc, "div", NOTHING_SUGGESTED.related));
     return;
   }
-  for (const suggestion of result.suggestions) row.append(el(doc, "div", suggestion.title));
+  for (const suggestion of result.suggestions) {
+    const box = checkbox(doc, suggestion.title, false, suggestion.reason ? `: ${suggestion.reason}` : "");
+    boxes.push({ input: box.input, value: suggestion.key });
+    row.append(box.row);
+  }
+}
+
+/** The finished run's buttons: Select all and Select none when anything can be ticked, Discard
+ * while at least one item's pane still shows this run's result. */
+function renderFinishedControls(run: BulkRunView, p: Parts, doc: Document): void {
+  p.controls.replaceChildren();
+  if (p.boxes.some((boxes) => boxes.length > 0)) {
+    p.controls.append(button(doc, "Select all", () => setAllBoxes(p, true)));
+    p.controls.append(button(doc, "Select none", () => setAllBoxes(p, false)));
+  }
+  const stored = run.items.some((item, index) => {
+    const outcome = run.outcomes[index];
+    return outcome?.status === "done" && states.get(item.id) === outcome.value;
+  });
+  if (stored) p.controls.append(button(doc, "Discard", () => discard(run, p)));
+}
+
+function setAllBoxes(p: Parts, checked: boolean): void {
+  for (const boxes of p.boxes) for (const box of boxes) box.input.checked = checked;
+}
+
+/** Discard: forget the pane state of every item whose pane still shows this run's result (the very
+ * object the job stored), then leave the window its title and a Discarded. status line. */
+function discard(run: BulkRunView, p: Parts): void {
+  run.items.forEach((item, index) => {
+    const outcome = run.outcomes[index];
+    if (outcome?.status === "done" && states.get(item.id) === outcome.value) deleteState(item.id);
+  });
+  p.status.textContent = "Discarded.";
+  p.from.hidden = true;
+  p.from.textContent = "";
+  p.controls.replaceChildren();
+  p.rows.replaceChildren();
+  p.boxes = run.items.map(() => []);
 }
