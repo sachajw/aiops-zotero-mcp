@@ -352,7 +352,7 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
   });
 
   describe("many items at once", () => {
-    const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment"];
+    const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment", "zotero_update_item"];
     const bulk: string[] = [];
     let reportKey = "";
     let noteKey = "";
@@ -391,6 +391,44 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       const notes = await ok("zotero_list_notes", { item_keys: [one, target] });
       expect(notes.text).toMatch(/^1 note on 2 items\n\n/);
       expect(notes.data).toEqual([{ key: one, notes: [expect.objectContaining({ text: "Bulk child note" })] }, { key: target, notes: [] }]);
+    });
+
+    it("updates several items at once, or none", async () => {
+      const [one, two, target] = bulk;
+      const dry = await ok("zotero_update_item", { item_keys: [one, two], fields: { publisher: "Bulk Press" }, dry_run: true });
+      expect(dry.text).toMatch(/^Dry run, nothing changed\. Would update 2 items\n\n/);
+      expect(dry.data).toEqual({ items: [one, two].map((key) => ({ key, changes: [{ field: "publisher", from: "", to: "Bulk Press" }] })), unchanged: [] });
+
+      const done = await ok("zotero_update_item", { item_keys: [one, two], fields: { publisher: "Bulk Press" } });
+      expect(done.text).toMatch(/^Updated 2 items \(2 field changes\)\n\n/);
+
+      // Some already as asked: only the rest change, and a repeated key counts once.
+      const rest = await ok("zotero_update_item", { item_keys: [target, one, one], fields: { publisher: "Bulk Press" } });
+      expect(rest.text).toMatch(/^Updated 1 item \(1 field changes\); 1 item already as asked\n\n/);
+      expect((rest.data as { unchanged: string[] }).unchanged).toEqual([one]);
+      const none = await ok("zotero_update_item", { item_keys: [one, two], fields: { publisher: "Bulk Press" } });
+      expect(none.text).toMatch(/^Nothing to change on 2 items\n\n/);
+
+      // An empty string clears the field on every item.
+      const cleared = await ok("zotero_update_item", { item_keys: [one, two], fields: { publisher: "" } });
+      expect(cleared.text).toMatch(/^Updated 2 items \(2 field changes\)\n\n/);
+
+      // Creators are replaced on each item.
+      const creators = await ok("zotero_update_item", { item_keys: [one, two], creators: [{ creator_type: "editor", name: "Bulk Editors" }], dry_run: true });
+      expect((creators.data as { items: Array<{ creators: { to: unknown[] } }> }).items.map((i) => i.creators.to)).toEqual([
+        [{ creatorType: "editor", name: "Bulk Editors" }],
+        [{ creatorType: "editor", name: "Bulk Editors" }],
+      ]);
+
+      // One ineligible key refuses the whole call.
+      const refused = await tool("zotero_update_item", { item_keys: [target, noteKey], fields: { publisher: "Never" } });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toMatch(/has no fields to update/);
+      expect(((await ok("zotero_get_item", { item_key: target })).data as { publisher?: string }).publisher).toBe("Bulk Press");
+
+      // A field an item type lacks names that item's key.
+      const wrongField = await tool("zotero_update_item", { item_keys: [reportKey, one], fields: { journal: "x" } });
+      expect(wrongField.text).toMatch(new RegExp(`^${reportKey}: Not fields of report: journal\\.`));
     });
 
     it("gives item_key or item_keys, never both", async () => {

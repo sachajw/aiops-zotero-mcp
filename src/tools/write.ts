@@ -5,6 +5,7 @@ import {
   count,
   collectionView,
   dryRunResult,
+  exactlyOne,
   getCollection,
   getItem,
   itemSummary,
@@ -12,6 +13,7 @@ import {
   requireTrash,
   textToNoteHtml,
   zDryRun,
+  zItemKeys,
   zKey,
   zKeys,
   zLibraryID,
@@ -38,22 +40,23 @@ function validateItemData(
   itemType: string,
   fields: Record<string, string> | undefined,
   creators: Array<z.infer<typeof zCreator>> | undefined,
+  errorPrefix = "",
 ): void {
   const typeID = Zotero.ItemTypes.getID(itemType);
-  if (!typeID) throw new ToolError(`Unknown item type: ${itemType}`);
+  if (!typeID) throw new ToolError(`${errorPrefix}Unknown item type: ${itemType}`);
   const badFields = Object.keys(fields ?? {}).filter((f) => {
     const id = Zotero.ItemFields.getID(f);
     return !id || !Zotero.ItemFields.isValidForType(id, typeID);
   });
   if (badFields.length) {
     const valid = Zotero.ItemFields.getItemTypeFields(typeID).map((id) => Zotero.ItemFields.getName(id));
-    throw new ToolError(`Not fields of ${itemType}: ${badFields.join(", ")}. Valid: ${valid.join(", ")}`);
+    throw new ToolError(`${errorPrefix}Not fields of ${itemType}: ${badFields.join(", ")}. Valid: ${valid.join(", ")}`);
   }
   const validCreatorTypes = Zotero.CreatorTypes.getTypesForItemType(typeID).map((t) => t.name);
   const badCreators = (creators ?? []).filter((c) => !validCreatorTypes.includes(c.creator_type));
   if (badCreators.length) {
     throw new ToolError(
-      `Creator types not valid for ${itemType}: ${badCreators.map((c) => c.creator_type).join(", ")}. Valid: ${validCreatorTypes.join(", ")}`,
+      `${errorPrefix}Creator types not valid for ${itemType}: ${badCreators.map((c) => c.creator_type).join(", ")}. Valid: ${validCreatorTypes.join(", ")}`,
     );
   }
 }
@@ -64,6 +67,30 @@ function toZoteroCreators(creators: Array<z.infer<typeof zCreator>>): ZoteroAPI.
       ? { creatorType: c.creator_type, name: c.name }
       : { creatorType: c.creator_type, firstName: c.first_name, lastName: c.last_name },
   );
+}
+
+/** The fields an update would actually change on one item: current value vs requested. */
+function fieldChanges(item: ZoteroAPI.Item, fields: Record<string, string> | undefined): Array<{ field: string; from: string; to: string }> {
+  return Object.entries(fields ?? {})
+    .map(([field, to]) => ({ field, from: item.getField(field), to }))
+    .filter((c) => c.from !== c.to);
+}
+
+/**
+ * What one update does to one item, refusing what can't take it: a note or annotation (today's
+ * message), then the schema check with failures prefixed errorPrefix (the item's key names the
+ * item in a bulk call), then the field diffs and the creators swap. Shared by the item_key and
+ * item_keys paths of zotero_update_item.
+ */
+function planItemUpdate(
+  item: ZoteroAPI.Item,
+  fields: Record<string, string> | undefined,
+  creators: Array<z.infer<typeof zCreator>> | undefined,
+  errorPrefix = "",
+): { changes: Array<{ field: string; from: string; to: string }>; creators: { from: ZoteroAPI.Creator[]; to: ZoteroAPI.Creator[] } | undefined } {
+  if (item.isNote() || item.isAnnotation()) throw new ToolError(`${item.key} is a ${item.itemType}; it has no fields to update`);
+  validateItemData(item.itemType, fields, creators, errorPrefix);
+  return { changes: fieldChanges(item, fields), creators: creators ? { from: item.getCreators(), to: toZoteroCreators(creators) } : undefined };
 }
 
 /**
@@ -220,31 +247,56 @@ export const updateItem = defineTool({
   title: "Update item",
   description:
     'Change fields of an item (an empty string clears a field) and/or replace its creator list. For an attachment, "title" is its title; use zotero_rename_attachment to rename the file.',
-  input: z.object({
-    item_key: zKey,
-    fields: z.record(z.string(), z.string()).optional(),
-    creators: z.array(zCreator).max(500).optional().describe("Replaces all creators."),
-    dry_run: zDryRun,
-    library_id: zLibraryID,
-  }),
+  input: z
+    .object({
+      ...zItemKeys,
+      fields: z.record(z.string(), z.string()).optional(),
+      creators: z.array(zCreator).max(500).optional().describe("Replaces all creators."),
+      dry_run: zDryRun,
+      library_id: zLibraryID,
+    })
+    .superRefine(exactlyOne("item_key", "item_keys")),
   annotations: WRITE_IDEMPOTENT,
   async run(args) {
     const libraryID = libraryOf(args.library_id, { write: true });
     if (!args.fields && !args.creators) throw new ToolError("Nothing to change: give fields and/or creators");
-    const item = getItem(libraryID, args.item_key);
-    if (item.isNote() || item.isAnnotation()) throw new ToolError(`${item.key} is a ${item.itemType}; it has no fields to update`);
-    validateItemData(item.itemType, args.fields, args.creators);
-    const changes = Object.entries(args.fields ?? {})
-      .map(([field, to]) => ({ field, from: item.getField(field), to }))
-      .filter((c) => c.from !== c.to);
-    const plan = { changes, creators: args.creators ? { from: item.getCreators(), to: toZoteroCreators(args.creators) } : undefined };
-    if (args.dry_run) return dryRunResult(`Would update ${item.key}`, plan);
-    for (const c of changes) item.setField(c.field, c.to);
-    if (args.creators) item.setCreators(toZoteroCreators(args.creators));
-    await undoable({ action: "undo-action-edit-metadata", args: { count: 1 } }, async () => {
-      await item.save();
+    if (!args.item_keys) {
+      // exactlyOne guarantees item_key when item_keys is absent; the type can't say so.
+      const item = getItem(libraryID, args.item_key as string);
+      const plan = planItemUpdate(item, args.fields, args.creators);
+      if (args.dry_run) return dryRunResult(`Would update ${item.key}`, plan);
+      for (const c of plan.changes) item.setField(c.field, c.to);
+      if (args.creators) item.setCreators(toZoteroCreators(args.creators));
+      await undoable({ action: "undo-action-edit-metadata", args: { count: 1 } }, async () => {
+        await item.save();
+      });
+      return { summary: `Updated ${item.key} (${plan.changes.length} field changes${args.creators ? ", creators replaced" : ""})`, data: plan };
+    }
+    // The same change on each key, all or nothing: every item is planned (and refused, if it can't
+    // take the change) before the first one is saved.
+    const planned = [...new Set(args.item_keys)].map((k) => {
+      const item = getItem(libraryID, k);
+      return { item, ...planItemUpdate(item, args.fields, args.creators, `${item.key}: `) };
     });
-    return { summary: `Updated ${item.key} (${changes.length} field changes${args.creators ? ", creators replaced" : ""})`, data: plan };
+    const changing = planned.filter((p) => p.changes.length > 0 || p.creators !== undefined);
+    const plan = {
+      items: planned.map(({ item, changes, creators }) => ({ key: item.key, changes, creators })),
+      unchanged: planned.filter((p) => !changing.includes(p)).map((p) => p.item.key),
+    };
+    if (!changing.length) return { summary: `Nothing to change on ${count(planned.length, "item")}`, data: plan };
+    if (args.dry_run) return dryRunResult(`Would update ${count(changing.length, "item")}`, plan);
+    const totalFieldChanges = changing.reduce((n, p) => n + p.changes.length, 0);
+    await saveAllOrNone(changing.map((p) => p.item), { action: "undo-action-edit-metadata", args: { count: changing.length } }, (item) => {
+      // The items are untouched since the plan, so this is the diff the caller saw.
+      for (const c of fieldChanges(item, args.fields)) item.setField(c.field, c.to);
+      if (args.creators) item.setCreators(toZoteroCreators(args.creators));
+    });
+    return {
+      summary:
+        `Updated ${count(changing.length, "item")} (${totalFieldChanges} field changes${args.creators ? ", creators replaced" : ""})` +
+        (plan.unchanged.length ? `; ${count(plan.unchanged.length, "item")} already as asked` : ""),
+      data: plan,
+    };
   },
 });
 

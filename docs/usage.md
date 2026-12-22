@@ -194,7 +194,7 @@ Required parameters are marked \*. Defaults in brackets. Every tool also takes `
 | `zotero_create_collection` | `name`\*, `parent_key` |
 | `zotero_update_collection` | `collection_key`\*, `name`, `parent_key` (null = top level) |
 | `zotero_create_item` | `item_type`\*, `fields` [{}], `creators`, `tags`, `collection_keys` |
-| `zotero_update_item` | `item_key`\*, `fields` (empty string clears), `creators` (replaces all) |
+| `zotero_update_item` | `item_key`\* \| `item_keys`\* (up to 100, the same change on each), `fields` (empty string clears), `creators` (replaces all) |
 | `zotero_add_file` | `path`\* (absolute), `mode` [`import`] \| `link`, `title`, `parent_item_key`, `collection_keys` |
 | `zotero_retrieve_metadata` | `item_keys`\* (standalone PDF/EPUB attachments, up to 50) |
 | `zotero_rename_attachment` | `item_key`\*, `title`, `filename` (extension kept if omitted; never overwrites; if the file is renamed but the title save fails, the error says so) |

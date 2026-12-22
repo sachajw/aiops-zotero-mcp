@@ -42,7 +42,7 @@ Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT lic
 | `zotero_cite` | Bibliography or in-text citations in an installed style (apa, chicago, ieee, …) |
 | `zotero_create_collection` / `zotero_update_collection` | Create, rename, move (loops refused) |
 | `zotero_trash_collection` / `zotero_restore_collection` | Collection and subcollections to/from the trash; items stay in the library |
-| `zotero_create_item` / `zotero_update_item` | Regular items; field names and creator types checked against Zotero's schema |
+| `zotero_create_item` / `zotero_update_item` | Regular items; field names and creator types checked against Zotero's schema. `zotero_update_item` also changes up to 100 `item_keys` the same way, all or nothing |
 | `zotero_add_file` | Import or link a local file, under an item or standalone in collections; Zotero's automatic metadata retrieval is suppressed while adding |
 | `zotero_retrieve_metadata` | Zotero's "Retrieve Metadata for PDF" on standalone PDFs/EPUBs: creates the parent item, reports misses, and returns anything still running after a bounded wait as `pending` (or `failed` if Zotero's run errored) |
 | `zotero_rename_attachment` | Title and/or file name; never overwrites |

@@ -68,9 +68,9 @@ const tool = (name: string) => {
   return found;
 };
 
-const READS = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment"];
+const ONE_OR_MANY = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment", "zotero_update_item"];
 
-describe.each(READS)("%s", (name) => {
+describe.each(ONE_OR_MANY)("%s", (name) => {
   it("accepts item_key or item_keys and refuses the rest", () => {
     expect(tool(name).input.safeParse({ item_key: K }).success).toBe(true);
     expect(tool(name).input.safeParse({ item_keys: [K] }).success).toBe(true);
