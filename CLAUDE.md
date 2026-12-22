@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A Zotero plugin (bootstrapped; Zotero 7.0–10.x, tested on 10.0.9) with two parts:
+A Zotero plugin (bootstrapped; Zotero 7.0–11.x, tested on 11.0) with two parts:
 
 1. **An MCP server** on Zotero's own HTTP server at `http://127.0.0.1:23119/aiops-mcp`, exposing typed tools over Zotero's JavaScript API.
 2. **An in-Zotero assistant**: an Assistant section in the item pane (item chat, summarise / suggest tags / suggest collection) and a Library assistant window that can change the library after the user approves each change. It talks to any model through the Anthropic Messages or OpenAI chat-completions API: providers added in Settings with an API key (Anthropic, OpenAI, OpenRouter, Z.ai), local servers (Ollama, LM Studio), gateways, or Claude-Code-style settings files.

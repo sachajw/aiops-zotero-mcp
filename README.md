@@ -5,7 +5,7 @@ A Zotero plugin that brings AI to your library in two ways:
 1. **An MCP server inside Zotero.** AI agents (Claude Code, the Claude desktop app, any MCP client) can find items, read full text and annotations, cite, add and rename files, organise collections and tags, and trash or restore, all through typed tools rather than raw JavaScript.
 2. **An Assistant inside Zotero.** Chat about the paper you're reading, summarise it into a note, get tag and collection suggestions, and ask a Library assistant to reorganise things, approving each change. It works with Claude, OpenAI, OpenRouter, Z.ai, local models (Ollama, LM Studio) or your own gateway.
 
-Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT licensed.
+Tested on Zotero 11.0 (macOS); the manifest allows Zotero 7.0 to 11.x. MIT licensed.
 
 ## What you need
 
@@ -24,7 +24,7 @@ Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT lic
 - **Localhost only:** the MCP server is an endpoint on Zotero's built-in server, `http://127.0.0.1:23119/aiops-mcp`. The plugin opens no socket of its own.
 - **Token required:** every MCP request needs `Authorization: Bearer <token>`; with no token set, it refuses everything (503).
 - **Preview first:** every change takes `dry_run: true`. The Assistant only changes your library when you click, through the same tools.
-- **Undo:** on Zotero 10, changes to existing items and collections (including related-item links) can be reversed with **Edit → Undo**, labelled as Zotero labels the same change made by hand; a batch is one step.
+- **Undo:** on Zotero 10 and 11, changes to existing items and collections (including related-item links) can be reversed with **Edit → Undo**, labelled as Zotero labels the same change made by hand; a batch is one step.
 - **Nothing is deleted permanently:** removal is trash only, undone by the restore tools; libraries without a trash are refused.
 
 ## Tools

@@ -10,7 +10,7 @@
       "id": "aiops-zotero-mcp@sachajw.github.io",
       "update_url": "https://raw.githubusercontent.com/sachajw/aiops-zotero-mcp/main/updates.json",
       "strict_min_version": "7.0",
-      "strict_max_version": "10.*"
+      "strict_max_version": "11.*"
     }
   }
 }
