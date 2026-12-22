@@ -1,6 +1,7 @@
 /**
- * Runs a list of jobs a few at a time and reports one outcome per job, in job order, however long
- * each takes. Pure: the jobs and the cancel check come in as arguments; nothing here touches Zotero.
+ * Planning and running helpers for applying assistant suggestions in bulk. Pure: `planBulkApply`
+ * turns ticked suggestions into write-tool calls, `runBatch` runs a list of jobs a few at a time
+ * and reports one outcome per job, in job order. Nothing here touches Zotero.
  */
 import { CancelledError } from "./transport.js";
 
@@ -66,4 +67,75 @@ export async function runBatch<T>(jobs: readonly BatchJob<T>[], options: BatchOp
   for (let i = 0; i < Math.min(limit, jobs.length); i += 1) workers.push(worker());
   await Promise.all(workers);
   return outcomes;
+}
+
+export type BulkKind = "summary" | "tags" | "collections" | "related";
+
+export interface Ticked {
+  itemID: number;
+  key: string;
+  /** Summary: the note's text. */
+  note?: string;
+  /** Tags, collections, related: what is ticked. */
+  add?: string[];
+  /** Summary for a standalone attachment: the collections the note goes in. */
+  standaloneIn?: string[];
+}
+
+export interface PlannedCall {
+  tool: string;
+  args: Record<string, unknown>;
+  /** The items a result line is written for. */
+  itemIDs: number[];
+  /** The line shown in the window and the item's pane when the call succeeds. */
+  done: string;
+}
+
+const BULK_SET_TOOLS: Record<Exclude<BulkKind, "summary">, { tool: string; done(n: number): string }> = {
+  tags: { tool: "zotero_set_tags", done: (n) => `Added ${n} tag(s).` },
+  collections: { tool: "zotero_set_collections", done: (n) => `Added to ${n} collection(s).` },
+  related: { tool: "zotero_set_related", done: (n) => `Linked ${n} related item(s).` },
+};
+
+export function planBulkApply(kind: BulkKind, libraryID: number, ticked: readonly Ticked[]): PlannedCall[] {
+  const calls: PlannedCall[] = [];
+
+  if (kind === "summary") {
+    for (const t of ticked) {
+      if (t.note === undefined) continue;
+      calls.push({
+        tool: "zotero_add_note",
+        args: t.standaloneIn && t.standaloneIn.length > 0
+          ? { text: t.note, collection_keys: [...t.standaloneIn], library_id: libraryID }
+          : { text: t.note, parent_item_key: t.key, library_id: libraryID },
+        itemIDs: [t.itemID],
+        done: "Saved the summary as a note.",
+      });
+    }
+    return calls;
+  }
+
+  // Items ticked for the same sorted, de-duplicated set share one call, in order of first appearance.
+  const { tool, done } = BULK_SET_TOOLS[kind];
+  const groups = new Map<string, { item_keys: string[]; itemIDs: number[]; add: string[] }>();
+  for (const t of ticked) {
+    const add = [...new Set(t.add ?? [])].sort();
+    if (add.length === 0) continue;
+    const group = groups.get(JSON.stringify(add));
+    if (group) {
+      group.item_keys.push(t.key);
+      group.itemIDs.push(t.itemID);
+    } else {
+      groups.set(JSON.stringify(add), { item_keys: [t.key], itemIDs: [t.itemID], add });
+    }
+  }
+  for (const group of groups.values()) {
+    calls.push({
+      tool,
+      args: { item_keys: group.item_keys, add: group.add, library_id: libraryID },
+      itemIDs: group.itemIDs,
+      done: done(group.add.length),
+    });
+  }
+  return calls;
 }
