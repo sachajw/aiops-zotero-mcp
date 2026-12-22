@@ -220,16 +220,11 @@ function menuItem(l10nID: string, kind: ActionKind): ZoteroUI.MenuData {
     l10nID,
     onShowing: (_event, ctx) => {
       const items = ctx.items ?? [];
-      ctx.setEnabled(
-        !isBulkRunning() &&
-          items.length >= 1 &&
-          items.length <= BULK_MAX_ITEMS &&
-          items.some((item) => eligible(item)) &&
-          // The action's condition holds for every item: a selection with a child note never
-          // opens Suggest collection, one with a non-regular item never opens Suggest related.
-          (kind !== "collections" || items.every((item) => item.isTopLevelItem())) &&
-          (kind !== "related" || items.every((item) => item.isRegularItem())),
-      );
+      // At least one item must take the action: eligible and, for collections, top-level; for
+      // related, a regular item. The rest are listed as skipped in the bulk window.
+      const takes = (item: ZoteroAPI.Item) =>
+        eligible(item) && (kind !== "collections" || item.isTopLevelItem()) && (kind !== "related" || item.isRegularItem());
+      ctx.setEnabled(!isBulkRunning() && items.length >= 1 && items.length <= BULK_MAX_ITEMS && items.some(takes));
     },
     onCommand: (_event, ctx) => {
       const items = ctx.items ?? [];
