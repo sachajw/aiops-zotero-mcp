@@ -177,7 +177,7 @@ export const getItemTool = defineTool({
   name: "zotero_get_item",
   title: "Get item",
   description:
-    "Everything about one item: all fields, creators, tags, collections, attachments (with whether the file exists) and notes as text.",
+    "Everything about one item, or about each of up to 20 items given as item_keys: all fields, creators, tags, collections, attachments (with whether the file exists) and notes as text.",
   input: z.object({ ...zItemKeys20, library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
@@ -193,6 +193,7 @@ export const getItemTool = defineTool({
       (e) => Zotero.logError(e),
     );
     const notRead = results.filter((r) => "error" in r).length;
+    // Counts every key given, unlike the other read tools, which count successful reads; the live tests pin both.
     return { summary: `${count(results.length, "item")}${notRead ? `, ${notRead} not read` : ""}`, data: results };
   },
 });
@@ -391,7 +392,7 @@ function noteParent(libraryID: number, key: string): ZoteroAPI.Item {
 export const listNotes = defineTool({
   name: "zotero_list_notes",
   title: "List notes",
-  description: "The notes attached to an item, as plain text.",
+  description: "The notes attached to an item, or to each of up to 100 items given as item_keys, as plain text.",
   input: z.object({ ...zItemKeys, include_trashed: z.boolean().default(false), library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
@@ -425,7 +426,7 @@ function attachmentOf(libraryID: number, key: string): ZoteroAPI.Item {
 export const getAttachment = defineTool({
   name: "zotero_get_attachment",
   title: "Get attachment",
-  description: "File details of one attachment: title, filename, content type, link mode and whether the file exists.",
+  description: "File details of one attachment, or of each of up to 100 given as item_keys: title, filename, content type, link mode and whether the file exists.",
   input: z.object({ ...zItemKeys, library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {

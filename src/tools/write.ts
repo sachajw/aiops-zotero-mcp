@@ -248,7 +248,7 @@ export const updateItem = defineTool({
   name: "zotero_update_item",
   title: "Update item",
   description:
-    'Change fields of an item (an empty string clears a field) and/or replace its creator list. For an attachment, "title" is its title; use zotero_rename_attachment to rename the file.',
+    'Change fields of an item (an empty string clears a field) and/or replace its creator list; with item_keys, the same change on each of up to 100 items. For an attachment, "title" is its title; use zotero_rename_attachment to rename the file.',
   input: z
     .object({
       ...zItemKeys,
@@ -600,8 +600,8 @@ export const setRelated = defineTool({
   input: z
     .object({
       ...zItemKeys,
-      add: z.array(zKey).max(50).default([]).describe("Keys of items to link to item_key."),
-      remove: z.array(zKey).max(50).default([]).describe("Keys of items to unlink from item_key."),
+      add: z.array(zKey).max(50).default([]).describe("Keys of items to link to each listed item."),
+      remove: z.array(zKey).max(50).default([]).describe("Keys of items to unlink from each listed item."),
       dry_run: zDryRun,
       library_id: zLibraryID,
     })
@@ -691,7 +691,7 @@ function noteFor(html: string, parent: ZoteroAPI.Item | undefined, collections: 
 export const addNote = defineTool({
   name: "zotero_add_note",
   title: "Add note",
-  description: "Add a note: a child note under parent_item_key, or a standalone note (optionally in collections). Text is plain text unless format is html.",
+  description: "Add a note: a child note under parent_item_key, the same note under each of up to 100 parent_item_keys, or a standalone note (optionally in collections). Text is plain text unless format is html.",
   input: z
     .object({
       text: z.string().min(1).max(200_000),

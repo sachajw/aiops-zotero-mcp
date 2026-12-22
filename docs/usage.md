@@ -207,7 +207,7 @@ Required parameters are marked \*. Defaults in brackets. Every tool also takes `
 | `zotero_trash_collection` | `collection_key`\* |
 | `zotero_restore_collection` | `collection_key`\* |
 
-Give `item_key` or `item_keys`, never both. With `item_keys`, reads return one entry per key in the order given, and a key that can't be read has an `error` instead. Writes do the same for every key, all or nothing.
+Give `item_key` or `item_keys`, never both. With `item_keys`, reads return one entry per key in the order given, and a key that can't be read has an `error` instead. A write checks every key first: one bad key refuses the whole call and nothing changes.
 
 Creators are `{"creator_type": "author", "first_name": "Ada", "last_name": "Lovelace"}` or `{"creator_type": "author", "name": "Example Org"}`. Field names and creator types are checked against Zotero's schema for the item type; a wrong one comes back with the list of valid ones.
 
