@@ -350,4 +350,59 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       expect(restored.data).toEqual([expect.objectContaining({ key: subKey })]);
     });
   });
+
+  describe("many items at once", () => {
+    const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment"];
+    const bulk: string[] = [];
+    let reportKey = "";
+    let noteKey = "";
+    let attKey = "";
+
+    beforeAll(async () => {
+      for (const title of ["One", "Two", "Target"]) {
+        const r = await ok("zotero_create_item", { item_type: "book", fields: { title: `Bulk ${title} ${stamp}` } });
+        bulk.push((r.data as { key: string }).key);
+        created.push((r.data as { key: string }).key);
+      }
+      const report = await ok("zotero_create_item", { item_type: "report", fields: { title: `Bulk Report ${stamp}` } });
+      reportKey = (report.data as { key: string }).key;
+      created.push(reportKey);
+      await ok("zotero_add_note", { parent_item_key: bulk[0], text: "Bulk child note" });
+      noteKey = ((await ok("zotero_list_notes", { item_key: bulk[0] })).data as Array<{ key: string }>)[0].key;
+      const path = join(fileDir, "bulk source.txt");
+      writeFileSync(path, `Bulk ${stamp}`);
+      attKey = ((await ok("zotero_add_file", { path, parent_item_key: bulk[0], title: "Bulk source" })).data as { key: string }).key;
+    });
+
+    it("reads several items at once, one entry per key", async () => {
+      const [one, two, target] = bulk;
+      const items = await ok("zotero_get_item", { item_keys: [one, "ZZZZZZZZ", two, one] });
+      expect(items.text).toMatch(/^3 items, 1 not read\n\n/);
+      expect(items.data).toEqual([expect.objectContaining({ key: one }), { key: "ZZZZZZZZ", error: expect.stringContaining("No item with key ZZZZZZZZ") }, expect.objectContaining({ key: two })]);
+
+      const atts = await ok("zotero_get_attachment", { item_keys: [attKey, one] });
+      expect(atts.text).toMatch(/^1 attachment, 1 not read\n\n/);
+      expect(atts.data).toEqual([expect.objectContaining({ key: attKey, title: "Bulk source" }), { key: one, error: expect.stringContaining("not an attachment") }]);
+
+      const anns = await ok("zotero_get_annotations", { item_keys: [one, noteKey] });
+      expect(anns.text).toMatch(/^0 annotations on 1 item, 1 not read\n\n/);
+      expect(anns.data).toEqual([{ key: one, annotations: [] }, { key: noteKey, error: expect.stringContaining("not an item with attachments") }]);
+
+      const notes = await ok("zotero_list_notes", { item_keys: [one, target] });
+      expect(notes.text).toMatch(/^1 note on 2 items\n\n/);
+      expect(notes.data).toEqual([{ key: one, notes: [expect.objectContaining({ text: "Bulk child note" })] }, { key: target, notes: [] }]);
+    });
+
+    it("gives item_key or item_keys, never both", async () => {
+      for (const name of NEVER_BOTH) {
+        for (const args of [{}, { item_key: bulk[0], item_keys: bulk[1] }]) {
+          const r = await tool(name, args);
+          expect(r.isError).toBe(true);
+          expect(r.text).toMatch(/Give item_key or item_keys, not both/);
+        }
+      }
+      const tooMany = await tool("zotero_get_item", { item_keys: Array.from({ length: 21 }, () => bulk[0]) });
+      expect(tooMany.isError).toBe(true);
+    });
+  });
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ToolError } from "../../src/mcp/tool.js";
+import { readTools } from "../../src/tools/read.js";
+import { writeTools } from "../../src/tools/write.js";
 import { atMostOne, exactlyOne, perKey, zItemKeys, zItemKeys20, zParentKeys } from "../../src/zotero/library.js";
 
 const K = "ABCD2345";
@@ -57,5 +59,23 @@ describe("perKey", () => {
     }, logError);
     expect(out).toEqual([{ key: "A" }, { key: "B", error: "no such item" }, { key: "C", error: "boom" }]);
     expect(logError).toHaveBeenCalledOnce();
+  });
+});
+
+const tool = (name: string) => {
+  const found = [...readTools, ...writeTools].find((t) => t.name === name);
+  if (!found) throw new Error(`no tool ${name}`);
+  return found;
+};
+
+const READS = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment"];
+
+describe.each(READS)("%s", (name) => {
+  it("accepts item_key or item_keys and refuses the rest", () => {
+    expect(tool(name).input.safeParse({ item_key: K }).success).toBe(true);
+    expect(tool(name).input.safeParse({ item_keys: [K] }).success).toBe(true);
+    expect(messages(tool(name).input.safeParse({}))).toContain(RULE);
+    expect(messages(tool(name).input.safeParse({ item_key: K, item_keys: [K] }))).toContain(RULE);
+    expect(tool(name).input.safeParse({ item_key: K, extra: 1 }).success).toBe(false);
   });
 });

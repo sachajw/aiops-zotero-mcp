@@ -179,12 +179,12 @@ Required parameters are marked \*. Defaults in brackets. Every tool also takes `
 |---|---|
 | `zotero_list_libraries` | none |
 | `zotero_search_items` | `query`, `mode` [`title_creator_year`] \| `all_fields` \| `everything`, `collection_key`, `include_subcollections` [false], `unfiled` [false] (items in no collection; not with `collection_key`), `tags`, `item_type`, `top_level_only` [true], `include_trashed` [false], `sort` [`relevance`] \| `date_added` \| `date_modified` \| `title` (relevance puts title matches first; without a `query` it is item-ID order; dates are newest first), `limit` [25, max 200], `offset` [0] |
-| `zotero_get_item` | `item_key`\* |
+| `zotero_get_item` | `item_key`\* \| `item_keys`\* (up to 20) |
 | `zotero_list_collections` | `parent_key`, `recursive` [false], `name` (case-insensitive match at any depth). Each collection includes its `path`, e.g. `Platform Engineering / Cloud Native / Containers` |
-| `zotero_get_attachment` | `item_key`\* |
+| `zotero_get_attachment` | `item_key`\* \| `item_keys`\* (up to 100) |
 | `zotero_get_fulltext` | `item_key`\* (attachment, or parent item), `offset` [0], `max_chars` [20000] |
-| `zotero_get_annotations` | `item_key`\* (attachment, or parent item) |
-| `zotero_list_notes` | `item_key`\*, `include_trashed` [false] |
+| `zotero_get_annotations` | `item_key`\* (attachment, or parent item) \| `item_keys`\* (up to 100) |
+| `zotero_list_notes` | `item_key`\* \| `item_keys`\* (up to 100), `include_trashed` [false] |
 | `zotero_cite` | `item_keys`\*, `style` [`apa`], `kind` [`bibliography`] \| `citation`, `format` [`text`] \| `html`, `locale` [`en-US`] |
 
 **Change (all take `dry_run` [false])**
@@ -206,6 +206,8 @@ Required parameters are marked \*. Defaults in brackets. Every tool also takes `
 | `zotero_restore_items` | `item_keys`\* |
 | `zotero_trash_collection` | `collection_key`\* |
 | `zotero_restore_collection` | `collection_key`\* |
+
+Give `item_key` or `item_keys`, never both. With `item_keys`, reads return one entry per key in the order given, and a key that can't be read has an `error` instead. Writes do the same for every key, all or nothing.
 
 Creators are `{"creator_type": "author", "first_name": "Ada", "last_name": "Lovelace"}` or `{"creator_type": "author", "name": "Example Org"}`. Field names and creator types are checked against Zotero's schema for the item type; a wrong one comes back with the list of valid ones.
 

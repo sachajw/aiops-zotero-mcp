@@ -4,6 +4,7 @@ import {
   attachmentView,
   count,
   collectionView,
+  exactlyOne,
   getCollection,
   getItem,
   itemDetail,
@@ -11,6 +12,9 @@ import {
   libraryOf,
   nextPage,
   noteText,
+  perKey,
+  zItemKeys,
+  zItemKeys20,
   zKey,
   zLibraryID,
 } from "../zotero/library.js";
@@ -174,11 +178,22 @@ export const getItemTool = defineTool({
   title: "Get item",
   description:
     "Everything about one item: all fields, creators, tags, collections, attachments (with whether the file exists) and notes as text.",
-  input: z.object({ item_key: zKey, library_id: zLibraryID }),
+  input: z.object({ ...zItemKeys20, library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
-    const item = getItem(libraryOf(args.library_id), args.item_key);
-    return { summary: `${item.itemType} ${item.key}: ${item.getDisplayTitle()}`, data: await itemDetail(item) };
+    if (!args.item_keys) {
+      // exactlyOne guarantees item_key when item_keys is absent; the type can't say so.
+      const item = getItem(libraryOf(args.library_id), args.item_key as string);
+      return { summary: `${item.itemType} ${item.key}: ${item.getDisplayTitle()}`, data: await itemDetail(item) };
+    }
+    const libraryID = libraryOf(args.library_id);
+    const results = await perKey(
+      [...new Set(args.item_keys)],
+      (key) => itemDetail(getItem(libraryID, key)),
+      (e) => Zotero.logError(e),
+    );
+    const notRead = results.filter((r) => "error" in r).length;
+    return { summary: `${count(results.length, "item")}${notRead ? `, ${notRead} not read` : ""}`, data: results };
   },
 });
 
@@ -210,13 +225,17 @@ export const listCollections = defineTool({
   },
 });
 
-/** An attachment key, or a regular item key resolved to its best attachments. */
-async function attachmentsFor(libraryID: number, key: string): Promise<ZoteroAPI.Item[]> {
+/**
+ * An attachment key, or a regular item key resolved to its best attachments.
+ * With emptyOk, a regular item with no attachments gives [] instead of an error: bulk reads
+ * answer every key, so an item without attachments just has none.
+ */
+async function attachmentsFor(libraryID: number, key: string, emptyOk = false): Promise<ZoteroAPI.Item[]> {
   const item = getItem(libraryID, key);
   if (item.isAttachment()) return [item];
   if (!item.isRegularItem()) throw new ToolError(`${key} is a ${item.itemType}, not an item with attachments`);
   const atts = Zotero.Items.get(item.getAttachments());
-  if (!atts.length) throw new ToolError(`${key} has no attachments`);
+  if (!atts.length && !emptyOk) throw new ToolError(`${key} has no attachments`);
   return atts;
 }
 
@@ -256,30 +275,46 @@ export const getFulltext = defineTool({
   },
 });
 
+/** The annotation rows one attachment contributes; what the single-key call returns for it. */
+function annotationRows(att: ZoteroAPI.Item): Array<Record<string, unknown>> {
+  return att.getAnnotations().map((a) => ({
+    key: a.key,
+    attachmentKey: att.key,
+    type: a.annotationType,
+    text: a.annotationText || undefined,
+    comment: a.annotationComment || undefined,
+    color: a.annotationColor || undefined,
+    page: a.annotationPageLabel || undefined,
+    tags: a.getTags().map((t) => t.tag),
+  }));
+}
+
 export const getAnnotations = defineTool({
   name: "zotero_get_annotations",
   title: "Get annotations",
   description: "Highlights, notes and other annotations made in Zotero's reader, for an attachment or for all attachments of an item.",
-  input: z.object({ item_key: zKey, library_id: zLibraryID }),
+  input: z.object({ ...zItemKeys, library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
     const libraryID = libraryOf(args.library_id);
-    const out: Array<Record<string, unknown>> = [];
-    for (const att of await attachmentsFor(libraryID, args.item_key)) {
-      for (const a of att.getAnnotations()) {
-        out.push({
-          key: a.key,
-          attachmentKey: att.key,
-          type: a.annotationType,
-          text: a.annotationText || undefined,
-          comment: a.annotationComment || undefined,
-          color: a.annotationColor || undefined,
-          page: a.annotationPageLabel || undefined,
-          tags: a.getTags().map((t) => t.tag),
-        });
+    if (!args.item_keys) {
+      const out: Array<Record<string, unknown>> = [];
+      for (const att of await attachmentsFor(libraryID, args.item_key as string)) {
+        out.push(...annotationRows(att));
       }
+      return { summary: count(out.length, "annotation"), data: out };
     }
-    return { summary: count(out.length, "annotation"), data: out };
+    const results = await perKey(
+      [...new Set(args.item_keys)],
+      async (key) => ({ key, annotations: (await attachmentsFor(libraryID, key, true)).flatMap((att) => annotationRows(att)) }),
+      (e) => Zotero.logError(e),
+    );
+    const total = results.reduce((n, r) => n + ("annotations" in r ? r.annotations.length : 0), 0);
+    const notRead = results.filter((r) => "error" in r).length;
+    return {
+      summary: `${count(total, "annotation")} on ${count(results.length - notRead, "item")}${notRead ? `, ${notRead} not read` : ""}`,
+      data: results,
+    };
   },
 });
 
@@ -337,34 +372,75 @@ export const cite = defineTool({
   },
 });
 
+/** The note rows one item yields; what the single-key call returns for it. */
+function notesOf(item: ZoteroAPI.Item, includeTrashed: boolean): Array<{ key: string; dateModified: string; text: string }> {
+  return Zotero.Items.get(item.getNotes(includeTrashed)).map((n) => ({
+    key: n.key,
+    dateModified: n.dateModified,
+    text: noteText(n.getNote()),
+  }));
+}
+
+/** The regular item to list notes for; anything else gets the list_notes error. */
+function noteParent(libraryID: number, key: string): ZoteroAPI.Item {
+  const item = getItem(libraryID, key);
+  if (!item.isRegularItem()) throw new ToolError(`${item.key} is a ${item.itemType}; notes belong to regular items`);
+  return item;
+}
+
 export const listNotes = defineTool({
   name: "zotero_list_notes",
   title: "List notes",
   description: "The notes attached to an item, as plain text.",
-  input: z.object({ item_key: zKey, include_trashed: z.boolean().default(false), library_id: zLibraryID }),
+  input: z.object({ ...zItemKeys, include_trashed: z.boolean().default(false), library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
-    const item = getItem(libraryOf(args.library_id), args.item_key);
-    if (!item.isRegularItem()) throw new ToolError(`${item.key} is a ${item.itemType}; notes belong to regular items`);
-    const notes = Zotero.Items.get(item.getNotes(args.include_trashed)).map((n) => ({
-      key: n.key,
-      dateModified: n.dateModified,
-      text: noteText(n.getNote()),
-    }));
-    return { summary: `${count(notes.length, "note")} on ${item.key}`, data: notes };
+    if (!args.item_keys) {
+      const item = noteParent(libraryOf(args.library_id), args.item_key as string);
+      const notes = notesOf(item, args.include_trashed);
+      return { summary: `${count(notes.length, "note")} on ${item.key}`, data: notes };
+    }
+    const libraryID = libraryOf(args.library_id);
+    const results = await perKey(
+      [...new Set(args.item_keys)],
+      async (key) => ({ key, notes: notesOf(noteParent(libraryID, key), args.include_trashed) }),
+      (e) => Zotero.logError(e),
+    );
+    const total = results.reduce((n, r) => n + ("notes" in r ? r.notes.length : 0), 0);
+    const notRead = results.filter((r) => "error" in r).length;
+    return {
+      summary: `${count(total, "note")} on ${count(results.length - notRead, "item")}${notRead ? `, ${notRead} not read` : ""}`,
+      data: results,
+    };
   },
 });
+
+/** The attachment for one key; anything else gets the get_attachment error. */
+function attachmentOf(libraryID: number, key: string): ZoteroAPI.Item {
+  const att = getItem(libraryID, key);
+  if (!att.isAttachment()) throw new ToolError(`${att.key} is a ${att.itemType}, not an attachment`);
+  return att;
+}
 
 export const getAttachment = defineTool({
   name: "zotero_get_attachment",
   title: "Get attachment",
   description: "File details of one attachment: title, filename, content type, link mode and whether the file exists.",
-  input: z.object({ item_key: zKey, library_id: zLibraryID }),
+  input: z.object({ ...zItemKeys, library_id: zLibraryID }).superRefine(exactlyOne("item_key", "item_keys")),
   annotations: READ_ONLY,
   async run(args) {
-    const att = getItem(libraryOf(args.library_id), args.item_key);
-    if (!att.isAttachment()) throw new ToolError(`${att.key} is a ${att.itemType}, not an attachment`);
-    return { summary: `Attachment ${att.key}`, data: await attachmentView(att) };
+    if (!args.item_keys) {
+      const att = attachmentOf(libraryOf(args.library_id), args.item_key as string);
+      return { summary: `Attachment ${att.key}`, data: await attachmentView(att) };
+    }
+    const libraryID = libraryOf(args.library_id);
+    const results = await perKey(
+      [...new Set(args.item_keys)],
+      (key) => attachmentView(attachmentOf(libraryID, key)),
+      (e) => Zotero.logError(e),
+    );
+    const notRead = results.filter((r) => "error" in r).length;
+    return { summary: `${count(results.length - notRead, "attachment")}${notRead ? `, ${notRead} not read` : ""}`, data: results };
   },
 });
 

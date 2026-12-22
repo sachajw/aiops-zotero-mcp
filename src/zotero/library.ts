@@ -25,23 +25,26 @@ export const zKeys = z.array(zKey).min(1).max(100);
 /**
  * Key pairs for "one item or many" calls. `tools/list` publishes both fields as optional, so the
  * descriptions state the either/or rule and a refinement (exactlyOne / atMostOne) enforces it.
+ * `satisfies`, not a `z.ZodRawShape` annotation: the annotation widens these to an index
+ * signature, and spreading them into z.object would then lose the named fields from the
+ * inferred args.
  */
-export const zItemKeys: z.ZodRawShape = {
+export const zItemKeys = {
   item_key: zKey.optional().describe("One item. Give this or item_keys, not both."),
   item_keys: zKeys.optional().describe("Up to 100 items; the same call for each. Give this or item_key, not both."),
-};
+} satisfies z.ZodRawShape;
 
 /** Like zItemKeys, for zotero_get_item's smaller cap. */
-export const zItemKeys20: z.ZodRawShape = {
+export const zItemKeys20 = {
   item_key: zKey.optional().describe("One item. Give this or item_keys, not both."),
   item_keys: zKeys.max(20).optional().describe("Up to 20 items; the same call for each. Give this or item_key, not both."),
-};
+} satisfies z.ZodRawShape;
 
 /** Like zItemKeys, for a note's parent: neither field means a standalone note. */
-export const zParentKeys: z.ZodRawShape = {
+export const zParentKeys = {
   parent_item_key: zKey.optional().describe("One parent item. Give this or parent_item_keys, not both."),
   parent_item_keys: zKeys.optional().describe("Up to 100 parent items; the same note under each. Give this or parent_item_key, not both."),
-};
+} satisfies z.ZodRawShape;
 
 /** Refinement: issues unless exactly one of the two fields is present. */
 export function exactlyOne(a: string, b: string): (args: Record<string, unknown>, ctx: z.RefinementCtx) => void {

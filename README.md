@@ -33,12 +33,12 @@ Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT lic
 |---|---|
 | `zotero_list_libraries` | My Library and groups, with IDs and whether they're editable |
 | `zotero_search_items` | Find by text (title/creator/year, all fields, or everything incl. full text), collection, tags, type, or items in no collection (`unfiled`); ranked by relevance (title matches first), or sorted by date added, date modified or title; paged in a stable order |
-| `zotero_get_item` | All fields, creators, tags, collections, related items, attachments (and whether each file exists), notes |
+| `zotero_get_item` | All fields, creators, tags, collections, related items, attachments (and whether each file exists), notes: for one item, or for each of up to 20 given as `item_keys` |
 | `zotero_list_collections` | Collections with keys, full paths and counts; find one by `name` at any depth |
-| `zotero_get_attachment` | One attachment's file details |
+| `zotero_get_attachment` | One attachment's file details, or of each of up to 100 given as `item_keys` |
 | `zotero_get_fulltext` | Text of a PDF/EPUB/snapshot/text attachment, in pages; attachments with a missing file are skipped |
-| `zotero_get_annotations` | Highlights and notes made in Zotero's reader |
-| `zotero_list_notes` | An item's notes as plain text |
+| `zotero_get_annotations` | Highlights and notes made in Zotero's reader, for one item or for each of up to 100 given as `item_keys` |
+| `zotero_list_notes` | An item's notes as plain text, for one item or for each of up to 100 given as `item_keys` |
 | `zotero_cite` | Bibliography or in-text citations in an installed style (apa, chicago, ieee, …) |
 | `zotero_create_collection` / `zotero_update_collection` | Create, rename, move (loops refused) |
 | `zotero_trash_collection` / `zotero_restore_collection` | Collection and subcollections to/from the trash; items stay in the library |
