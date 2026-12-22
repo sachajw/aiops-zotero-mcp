@@ -493,7 +493,7 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
 
     it("gives item_key or item_keys, never both", async () => {
       for (const name of NEVER_BOTH) {
-        for (const args of [{}, { item_key: bulk[0], item_keys: bulk[1] }]) {
+        for (const args of [{}, { item_key: bulk[0], item_keys: [bulk[1]] }]) {
           const r = await tool(name, args);
           expect(r.isError).toBe(true);
           expect(r.text).toMatch(/Give item_key or item_keys, not both/);
@@ -501,7 +501,7 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       }
       const tooMany = await tool("zotero_get_item", { item_keys: Array.from({ length: 21 }, () => bulk[0]) });
       expect(tooMany.isError).toBe(true);
-      const both = await tool("zotero_add_note", { text: "x", parent_item_key: bulk[0], parent_item_keys: bulk[1] });
+      const both = await tool("zotero_add_note", { text: "x", parent_item_key: bulk[0], parent_item_keys: [bulk[1]] });
       expect(both.text).toMatch(/Give parent_item_key or parent_item_keys, not both/);
     });
   });
