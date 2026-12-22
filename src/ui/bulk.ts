@@ -90,7 +90,9 @@ async function execute(run: BulkRun): Promise<void> {
     }
     const where = `${settings.model} via ${settings.backend.label}`;
     const jobs = run.items.map((item, index) => makeJob(run, item, index, skips[index], settings, where, tags));
-    await runBatch(jobs, {
+    // runBatch's outcomes are assigned back: jobs it cancelled before they started have no other
+    // writer, and without them such a row stays Queued and isn't counted as stopped.
+    run.outcomes = await runBatch(jobs, {
       concurrency: BULK_CONCURRENCY,
       isCancelled: () => run.cancelled,
       onProgress: () => renderRun(run),

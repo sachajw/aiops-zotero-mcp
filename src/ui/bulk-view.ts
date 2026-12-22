@@ -27,7 +27,8 @@ const NOTHING_SUGGESTED: Record<Exclude<ActionKind, "summary">, string> = {
 export interface BulkRunView {
   kind: ActionKind;
   items: ZoteroAPI.Item[];
-  /** Undefined while the job hasn't settled; runBatch's own outcomes replace it at the end. */
+  /** Undefined while the job hasn't settled; when the batch ends, runBatch's outcomes are
+   * assigned over it, adding the jobs it cancelled before they started. */
   outcomes: (BatchOutcome<ActionResult> | undefined)[];
   /** True once the job itself has begun: an unsettled row reads Running…, not Queued. */
   started: boolean[];
