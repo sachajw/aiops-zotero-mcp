@@ -1,3 +1,31 @@
+## v0.15.0 (2026-12-22)
+
+### Bug Fixes
+
+- name parent_item_keys in the collections refusal
+- allow Zotero 11 in the plugin manifest
+- zotero_cite works on Zotero 11, whose citation engine has no free()
+
+### Docs
+
+- tool descriptions and the usage guide say how item_keys behaves
+- implementation plan for bulk selections, Part A
+- design for bulk selections
+- CLAUDE.md: search ordering and why there's no progress stream
+
+### Features
+
+- zotero_add_note takes parent_item_keys
+- zotero_set_related takes item_keys
+- zotero_update_item takes item_keys, all or nothing
+- read tools take item_keys, one entry per key
+- key-pair schemas and perKey for calls on many items
+
+### Tests
+
+- cover a mixed related-items outcome and a real creators update
+- pass item_keys as a list in the never-both live test
+
 ## v0.14.0 (2026-11-23)
 
 ### Features
