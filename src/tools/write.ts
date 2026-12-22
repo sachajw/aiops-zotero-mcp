@@ -13,14 +13,13 @@ import {
   textToNoteHtml,
   zDryRun,
   zKey,
+  zKeys,
   zLibraryID,
 } from "../zotero/library.js";
 import { suspender } from "../zotero/suspend.js";
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const WRITE_IDEMPOTENT = { ...WRITE, idempotentHint: true };
-
-const zKeys = z.array(zKey).min(1).max(100);
 
 const zCreator = z.union([
   z.object({

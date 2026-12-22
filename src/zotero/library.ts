@@ -20,6 +20,66 @@ export const zDryRun = z
   .default(false)
   .describe("Report what would change without changing anything.");
 
+export const zKeys = z.array(zKey).min(1).max(100);
+
+/**
+ * Key pairs for "one item or many" calls. `tools/list` publishes both fields as optional, so the
+ * descriptions state the either/or rule and a refinement (exactlyOne / atMostOne) enforces it.
+ */
+export const zItemKeys: z.ZodRawShape = {
+  item_key: zKey.optional().describe("One item. Give this or item_keys, not both."),
+  item_keys: zKeys.optional().describe("Up to 100 items; the same call for each. Give this or item_key, not both."),
+};
+
+/** Like zItemKeys, for zotero_get_item's smaller cap. */
+export const zItemKeys20: z.ZodRawShape = {
+  item_key: zKey.optional().describe("One item. Give this or item_keys, not both."),
+  item_keys: zKeys.max(20).optional().describe("Up to 20 items; the same call for each. Give this or item_key, not both."),
+};
+
+/** Like zItemKeys, for a note's parent: neither field means a standalone note. */
+export const zParentKeys: z.ZodRawShape = {
+  parent_item_key: zKey.optional().describe("One parent item. Give this or parent_item_keys, not both."),
+  parent_item_keys: zKeys.optional().describe("Up to 100 parent items; the same note under each. Give this or parent_item_key, not both."),
+};
+
+/** Refinement: issues unless exactly one of the two fields is present. */
+export function exactlyOne(a: string, b: string): (args: Record<string, unknown>, ctx: z.RefinementCtx) => void {
+  return (args, ctx) => {
+    if ((a in args) === (b in args)) ctx.addIssue({ code: "custom", message: `Give ${a} or ${b}, not both`, path: [] });
+  };
+}
+
+/** Refinement: issues only when both fields are present; neither is allowed. */
+export function atMostOne(a: string, b: string): (args: Record<string, unknown>, ctx: z.RefinementCtx) => void {
+  return (args, ctx) => {
+    if (a in args && b in args) ctx.addIssue({ code: "custom", message: `Give ${a} or ${b}, not both`, path: [] });
+  };
+}
+
+/**
+ * One read per key, in parallel, keeping the given order. A key whose read throws gives
+ * `{ key, error }` instead of failing the call: a ToolError is not logged (it is the message the
+ * single-key call would have thrown), anything unexpected goes through logError. Both report the
+ * error's message.
+ */
+export async function perKey<T extends Record<string, unknown>>(
+  keys: readonly string[],
+  read: (key: string) => Promise<T>,
+  logError: (error: unknown) => void,
+): Promise<Array<T | { key: string; error: string }>> {
+  return Promise.all(
+    keys.map(async (key) => {
+      try {
+        return await read(key);
+      } catch (error) {
+        if (!(error instanceof ToolError)) logError(error);
+        return { key, error: error instanceof Error ? error.message : String(error) };
+      }
+    }),
+  );
+}
+
 export function libraryOf(libraryID: number | undefined, { write = false } = {}): number {
   const id = libraryID ?? Zotero.Libraries.userLibraryID;
   const library = Zotero.Libraries.get(id);

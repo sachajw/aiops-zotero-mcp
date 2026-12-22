@@ -1,0 +1,61 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { ToolError } from "../../src/mcp/tool.js";
+import { atMostOne, exactlyOne, perKey, zItemKeys, zItemKeys20, zParentKeys } from "../../src/zotero/library.js";
+
+const K = "ABCD2345";
+const keys = (n: number) => Array.from({ length: n }, () => K);
+const RULE = "Give item_key or item_keys, not both";
+const messages = (parsed: { success: boolean; error?: { issues: Array<{ message: string }> } }) =>
+  parsed.success ? [] : (parsed.error?.issues ?? []).map((i) => i.message);
+
+describe("one item or many", () => {
+  const pair = z.object(zItemKeys).superRefine(exactlyOne("item_key", "item_keys"));
+
+  it("takes item_key or item_keys, never both or neither", () => {
+    expect(pair.safeParse({ item_key: K }).success).toBe(true);
+    expect(pair.safeParse({ item_keys: [K] }).success).toBe(true);
+    expect(messages(pair.safeParse({}))).toEqual([RULE]);
+    expect(messages(pair.safeParse({ item_key: K, item_keys: [K] }))).toEqual([RULE]);
+    expect(pair.safeParse({ item_keys: [] }).success).toBe(false);
+  });
+
+  it("caps item_keys at 100, or at 20 with zItemKeys20", () => {
+    expect(pair.safeParse({ item_keys: keys(100) }).success).toBe(true);
+    expect(pair.safeParse({ item_keys: keys(101) }).success).toBe(false);
+    const twenty = z.object(zItemKeys20).superRefine(exactlyOne("item_key", "item_keys"));
+    expect(twenty.safeParse({ item_keys: keys(20) }).success).toBe(true);
+    expect(twenty.safeParse({ item_keys: keys(21) }).success).toBe(false);
+  });
+
+  it("says the rule in the descriptions, since tools/list doesn't publish it", () => {
+    const schema = z.toJSONSchema(pair, { io: "input" }) as { properties: Record<string, { description?: string }> };
+    expect(schema.properties.item_key?.description).toBe("One item. Give this or item_keys, not both.");
+    expect(schema.properties.item_keys?.description).toBe("Up to 100 items; the same call for each. Give this or item_key, not both.");
+  });
+
+  it("lets a note have neither parent field", () => {
+    const parents = z.object(zParentKeys).superRefine(atMostOne("parent_item_key", "parent_item_keys"));
+    expect(parents.safeParse({}).success).toBe(true);
+    expect(parents.safeParse({ parent_item_key: K }).success).toBe(true);
+    expect(parents.safeParse({ parent_item_keys: [K] }).success).toBe(true);
+    expect(messages(parents.safeParse({ parent_item_key: K, parent_item_keys: [K] }))).toEqual(["Give parent_item_key or parent_item_keys, not both"]);
+  });
+});
+
+describe("perKey", () => {
+  it("returns one entry per key, in order", async () => {
+    expect(await perKey(["B", "A"], async (key) => ({ key, n: key.length }), () => {})).toEqual([{ key: "B", n: 1 }, { key: "A", n: 1 }]);
+  });
+
+  it("turns what a key's read throws into an error entry, logging only unexpected errors", async () => {
+    const logError = vi.fn();
+    const out = await perKey(["A", "B", "C"], async (key) => {
+      if (key === "B") throw new ToolError("no such item");
+      if (key === "C") throw new Error("boom");
+      return { key };
+    }, logError);
+    expect(out).toEqual([{ key: "A" }, { key: "B", error: "no such item" }, { key: "C", error: "boom" }]);
+    expect(logError).toHaveBeenCalledOnce();
+  });
+});
