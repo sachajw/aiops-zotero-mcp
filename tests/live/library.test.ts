@@ -352,7 +352,7 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
   });
 
   describe("many items at once", () => {
-    const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment", "zotero_update_item"];
+    const NEVER_BOTH = ["zotero_get_item", "zotero_get_annotations", "zotero_list_notes", "zotero_get_attachment", "zotero_update_item", "zotero_set_related"];
     const bulk: string[] = [];
     let reportKey = "";
     let noteKey = "";
@@ -429,6 +429,35 @@ describe.skipIf(Boolean(notReady))("aiops-zotero-mcp against a live Zotero", () 
       // A field an item type lacks names that item's key.
       const wrongField = await tool("zotero_update_item", { item_keys: [reportKey, one], fields: { journal: "x" } });
       expect(wrongField.text).toMatch(new RegExp(`^${reportKey}: Not fields of report: journal\\.`));
+    });
+
+    it("links and unlinks related items on several items at once", async () => {
+      const [one, two, target] = bulk;
+      const related = async (key: string) => ((await ok("zotero_get_item", { item_key: key })).data as { related: Array<{ key: string }> }).related.map((x) => x.key);
+      const starts = (key: string) => expect.stringMatching(new RegExp(`^${key} `));
+
+      const dry = await ok("zotero_set_related", { item_keys: [one, two], add: [target], dry_run: true });
+      expect(dry.text).toMatch(/^Dry run, nothing changed\. Would change related items of 2 items\n\n/);
+      expect(dry.data).toEqual({ items: [one, two].map((key) => ({ item: starts(key), add: [starts(target)], remove: [], unchanged: [] })) });
+
+      const done = await ok("zotero_set_related", { item_keys: [one, two], add: [target] });
+      expect(done.text).toMatch(/^Updated related items of 2 items \(2 linked, 0 unlinked\)\n\n/);
+      expect(await related(one)).toEqual([target]);
+      expect(await related(two)).toEqual([target]);
+      expect((await related(target)).sort()).toEqual([one, two].sort());
+      const again = await ok("zotero_set_related", { item_keys: [one, two], add: [target] });
+      expect(again.text).toMatch(/^Nothing to change: the related items are already as asked\n\n/);
+
+      // A listed key can't be a target, whichever side it's on.
+      for (const args of [{ add: [target] }, { remove: [target] }]) {
+        const self = await tool("zotero_set_related", { item_keys: [one, target], ...args });
+        expect(self.isError).toBe(true);
+        expect(self.text).toMatch(/itself/);
+      }
+
+      await ok("zotero_set_related", { item_keys: [one, two], remove: [target] });
+      expect(await related(one)).toEqual([]);
+      expect(await related(target)).toEqual([]);
     });
 
     it("gives item_key or item_keys, never both", async () => {

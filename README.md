@@ -47,7 +47,7 @@ Tested on Zotero 10.0.9 (macOS); the manifest allows Zotero 7.0 to 10.x. MIT lic
 | `zotero_retrieve_metadata` | Zotero's "Retrieve Metadata for PDF" on standalone PDFs/EPUBs: creates the parent item, reports misses, and returns anything still running after a bounded wait as `pending` (or `failed` if Zotero's run errored) |
 | `zotero_rename_attachment` | Title and/or file name; never overwrites |
 | `zotero_set_collections` / `zotero_set_tags` | Add/remove collections or tags on many items, all or nothing |
-| `zotero_set_related` | Link or unlink items in Zotero's Related section, both ways, as Zotero's Related box does |
+| `zotero_set_related` | Link or unlink items in Zotero's Related section, both ways, as Zotero's Related box does. With `item_keys`, every listed item (up to 100) gets the same links |
 | `zotero_add_note` | Child or standalone note, from plain text or HTML |
 | `zotero_trash_items` / `zotero_restore_items` | Items (with their children) to/from the trash |
 
