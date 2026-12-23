@@ -1,8 +1,8 @@
 /**
  * The bulk window's drawing: the title, the status line, the Stop button while the run is in
  * flight, the blocks' tick boxes and the finished run's Select all, Select none and Discard, and
- * one block per item, redrawn from the run's view on every change (bulk.ts owns the run and tells
- * this module when to draw). Model and document text is rendered with textContent only: this is a
+ * one block per item, drawn from the run's view (bulk.ts owns the run and tells this module when
+ * to draw; a block is redrawn only when what it shows has changed, so ticks survive progress). Model and document text is rendered with textContent only: this is a
  * privileged window, so it must never be parsed as markup.
  */
 import { type BatchOutcome } from "../assistant/batch.js";
@@ -51,8 +51,11 @@ interface Parts {
   /** The Stop button while the run is in flight; Select all, Select none and Discard once it has finished. */
   controls: HTMLElement;
   rows: HTMLElement;
-  /** Per item, the boxes its block currently shows; rebuilt every time the row is drawn. */
+  /** Per item, the boxes its block currently shows; rebuilt only when the row is redrawn. */
   boxes: Box[][];
+  /** Per item, what its block was last drawn from (see rowSignature); a row whose signature is
+   * unchanged isn't redrawn, so boxes ticked in finished rows survive later rows' progress. */
+  drawn: unknown[];
 }
 
 /** The elements each run drew into; dropped when the window closes, so the closed document can go. */
@@ -77,7 +80,7 @@ export function buildInto(root: HTMLElement, run: BulkRunView, onStop: () => voi
     row.dataset.itemKey = item.key;
     rows.append(row);
   }
-  parts.set(run, { title, status, from, controls, rows, boxes: run.items.map(() => []) });
+  parts.set(run, { title, status, from, controls, rows, boxes: run.items.map(() => []), drawn: run.items.map(() => undefined) });
   renderRun(run);
 }
 
@@ -155,9 +158,30 @@ function renderStatus(run: BulkRunView, p: Parts): void {
   }
 }
 
+/** What a row shows, as a value that compares equal while the row's drawing would be the same.
+ * A done row is keyed on its result object, which stays the same when runBatch's outcomes are
+ * assigned over the run's at the end (they are new objects carrying the same value). */
+function rowSignature(run: BulkRunView, index: number): unknown {
+  const outcome = run.outcomes[index];
+  if (!outcome) return run.started[index] ? "running" : "queued";
+  switch (outcome.status) {
+    case "done":
+      return outcome.value;
+    case "error":
+      return `error:${outcome.message}`;
+    case "skipped":
+      return `skipped:${outcome.reason}`;
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
 function renderRow(run: BulkRunView, p: Parts, doc: Document, index: number): void {
   const row = p.rows.children[index] as HTMLElement | undefined;
   if (!row) return;
+  const signature = rowSignature(run, index);
+  if (p.drawn[index] !== undefined && p.drawn[index] === signature) return;
+  p.drawn[index] = signature;
   const boxes: Box[] = [];
   p.boxes[index] = boxes;
   row.replaceChildren();
@@ -268,4 +292,5 @@ function discard(run: BulkRunView, p: Parts): void {
   p.controls.replaceChildren();
   p.rows.replaceChildren();
   p.boxes = run.items.map(() => []);
+  p.drawn = run.items.map(() => undefined);
 }
