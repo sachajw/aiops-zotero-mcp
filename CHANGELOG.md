@@ -1,3 +1,9 @@
+## v0.16.1 (2026-12-23)
+
+### Bug Fixes
+
+- bulk window and item pane no longer act on the same item twice
+
 ## v0.16.0 (2026-12-23)
 
 ### Chores
