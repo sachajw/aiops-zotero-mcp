@@ -1,6 +1,7 @@
 /**
  * The bulk window's drawing: the title, the status line, the Stop button while the run is in
- * flight, the blocks' tick boxes and the finished run's Select all, Select none and Discard, and
+ * flight, the blocks' tick boxes and the finished run's Select all, Select none, apply button and
+ * Discard, the apply's line under each block it reached, and
  * one block per item, drawn from the run's view (bulk.ts owns the run and tells this module when
  * to draw; a block is redrawn only when what it shows has changed, so ticks survive progress). Model and document text is rendered with textContent only: this is a
  * privileged window, so it must never be parsed as markup.
@@ -16,6 +17,14 @@ const ACTION_TITLE: Record<ActionKind, string> = {
   tags: "Suggest tags",
   collections: "Suggest collection",
   related: "Suggest related",
+};
+
+/** The apply button's label per action. */
+const APPLY_LABEL: Record<ActionKind, string> = {
+  summary: "Save ticked as notes",
+  tags: "Add ticked tags",
+  collections: "Add to ticked",
+  related: "Link ticked",
 };
 
 /** The pane's wording for a result with nothing to suggest. */
@@ -35,6 +44,18 @@ export interface BulkRunView {
   /** True once the job itself has begun: an unsettled row reads Running…, not Queued. */
   started: boolean[];
   finished: boolean;
+  /** True while the ticked suggestions are being applied: the status line reads Applying…. */
+  applying: boolean;
+  /** True once an apply has ended: the boxes and the buttons that act on them are disabled. */
+  applied: boolean;
+  /** Per item, the apply's line for it once there is one (the result, or why it was left out). */
+  lines: (string | undefined)[];
+}
+
+/** What the window's buttons do; bulk.ts owns the run, so it owns the actions. */
+export interface BulkHandlers {
+  onStop(): void;
+  onApply(): void;
 }
 
 /** One tickable suggestion in a block: the box drawn for it and the value it carries. */
@@ -53,6 +74,9 @@ interface Parts {
   rows: HTMLElement;
   /** Per item, the boxes its block currently shows; rebuilt only when the row is redrawn. */
   boxes: Box[][];
+  /** Per item, the element showing its apply line, while its block has one. */
+  lines: (HTMLElement | undefined)[];
+  handlers: BulkHandlers;
   /** Per item, what its block was last drawn from (see rowSignature); a row whose signature is
    * unchanged isn't redrawn, so boxes ticked in finished rows survive later rows' progress. */
   drawn: unknown[];
@@ -62,7 +86,7 @@ interface Parts {
 const parts = new WeakMap<BulkRunView, Parts>();
 
 /** Build the window's skeleton for the run into #root and draw it. */
-export function buildInto(root: HTMLElement, run: BulkRunView, onStop: () => void): void {
+export function buildInto(root: HTMLElement, run: BulkRunView, handlers: BulkHandlers): void {
   const doc = root.ownerDocument;
   const title = el(doc, "h1", undefined, "font-size: 1.1em; margin: 0 0 4px 0;");
   title.id = "aiops-bulk-title";
@@ -71,7 +95,7 @@ export function buildInto(root: HTMLElement, run: BulkRunView, onStop: () => voi
   const from = el(doc, "div", undefined, "opacity: 0.7;");
   from.hidden = true;
   const controls = el(doc, "div");
-  controls.append(button(doc, "Stop", onStop));
+  controls.append(button(doc, "Stop", handlers.onStop));
   const rows = el(doc, "div");
   rows.id = "aiops-bulk-rows";
   root.replaceChildren(title, status, from, controls, rows);
@@ -80,7 +104,22 @@ export function buildInto(root: HTMLElement, run: BulkRunView, onStop: () => voi
     row.dataset.itemKey = item.key;
     rows.append(row);
   }
-  parts.set(run, { title, status, from, controls, rows, boxes: run.items.map(() => []), drawn: run.items.map(() => undefined) });
+  // Ticking a box changes whether the apply button has anything to apply.
+  rows.addEventListener("change", () => {
+    const p = parts.get(run);
+    if (p && run.finished) renderFinishedControls(run, p, doc);
+  });
+  parts.set(run, {
+    title,
+    status,
+    from,
+    controls,
+    rows,
+    boxes: run.items.map(() => []),
+    lines: run.items.map(() => undefined),
+    handlers,
+    drawn: run.items.map(() => undefined),
+  });
   renderRun(run);
 }
 
@@ -116,8 +155,26 @@ export function renderRun(run: BulkRunView): void {
   p.title.textContent = `Assistant: ${ACTION_TITLE[run.kind]} on ${count(run.items.length, "item")}`;
   renderStatus(run, p);
   // The rows first: what the finished controls show depends on the boxes the rows now contain.
-  run.items.forEach((_item, index) => renderRow(run, p, doc, index));
+  run.items.forEach((_item, index) => {
+    renderRow(run, p, doc, index);
+    renderLine(run, p, doc, index);
+  });
   if (run.finished) renderFinishedControls(run, p, doc);
+}
+
+/** The apply's line under the block, and the block's boxes disabled once applying has begun. */
+function renderLine(run: BulkRunView, p: Parts, doc: Document, index: number): void {
+  const locked = run.applying || run.applied;
+  for (const box of p.boxes[index] ?? []) box.input.disabled = locked;
+  const text = run.lines[index];
+  if (text === undefined) return;
+  let line = p.lines[index];
+  if (!line) {
+    line = el(doc, "div", undefined, "margin-top: 4px; font-style: italic;");
+    p.lines[index] = line;
+    (p.rows.children[index] as HTMLElement | undefined)?.append(line);
+  }
+  line.textContent = text;
 }
 
 function renderStatus(run: BulkRunView, p: Parts): void {
@@ -148,7 +205,7 @@ function renderStatus(run: BulkRunView, p: Parts): void {
     if (skipped) line += ` · ${skipped} skipped`;
     if (stopped) line += ` · ${stopped} stopped`;
   }
-  p.status.textContent = line;
+  p.status.textContent = run.applying ? "Applying…" : line;
   if (from) {
     p.from.hidden = false;
     p.from.textContent = `From ${from.model} via ${from.backend}.`;
@@ -184,6 +241,7 @@ function renderRow(run: BulkRunView, p: Parts, doc: Document, index: number): vo
   p.drawn[index] = signature;
   const boxes: Box[] = [];
   p.boxes[index] = boxes;
+  p.lines[index] = undefined; // replaceChildren below removes it
   row.replaceChildren();
   row.style.opacity = "";
   row.append(el(doc, "div", run.items[index].getDisplayTitle(), "font-weight: 600;"));
@@ -260,19 +318,28 @@ function renderResult(doc: Document, row: HTMLElement, result: ActionResult, box
   }
 }
 
-/** The finished run's buttons: Select all and Select none when anything can be ticked, Discard
- * while at least one item's pane still shows this run's result. */
+/** The finished run's buttons: Select all, Select none and the apply button when anything can be
+ * ticked (the apply button only while something is ticked; all three disabled once applying has
+ * begun), and Discard while at least one item's pane still shows this run's result (disabled while
+ * applying). */
 function renderFinishedControls(run: BulkRunView, p: Parts, doc: Document): void {
   p.controls.replaceChildren();
+  const locked = run.applying || run.applied;
   if (p.boxes.some((boxes) => boxes.length > 0)) {
-    p.controls.append(button(doc, "Select all", () => setAllBoxes(p, true)));
-    p.controls.append(button(doc, "Select none", () => setAllBoxes(p, false)));
+    const select = (checked: boolean) => () => {
+      setAllBoxes(p, checked);
+      renderFinishedControls(run, p, doc);
+    };
+    const anyTicked = p.boxes.some((boxes) => boxes.some((box) => box.input.checked));
+    p.controls.append(button(doc, "Select all", select(true), locked));
+    p.controls.append(button(doc, "Select none", select(false), locked));
+    p.controls.append(button(doc, APPLY_LABEL[run.kind], p.handlers.onApply, locked || !anyTicked));
   }
   const stored = run.items.some((item, index) => {
     const outcome = run.outcomes[index];
     return outcome?.status === "done" && states.get(item.id) === outcome.value;
   });
-  if (stored) p.controls.append(button(doc, "Discard", () => discard(run, p)));
+  if (stored) p.controls.append(button(doc, "Discard", () => discard(run, p), run.applying));
 }
 
 function setAllBoxes(p: Parts, checked: boolean): void {
@@ -292,5 +359,6 @@ function discard(run: BulkRunView, p: Parts): void {
   p.controls.replaceChildren();
   p.rows.replaceChildren();
   p.boxes = run.items.map(() => []);
+  p.lines = run.items.map(() => undefined);
   p.drawn = run.items.map(() => undefined);
 }

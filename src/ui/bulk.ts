@@ -1,16 +1,19 @@
 /**
  * The bulk run: one Assistant action over the selected items, a few requests in flight at a time,
- * with a Stop button. The drawing lives in bulk-view.ts; this module owns the run and the window's
- * life. Each result is stored with setState, the very object the row keeps, so the item's pane
- * shows it too; the rows' tick boxes, Select all, Select none and Discard are drawn there, and
- * applying comes in a later task. Nothing may touch Zotero at module load: this file is loaded
- * when the plugin starts.
+ * with a Stop button. The drawing lives in bulk-view.ts; this module owns the run, the apply and
+ * the window's life. Each result is stored with setState, the very object the row keeps, so the
+ * item's pane shows it too; the rows' tick boxes and buttons are drawn there. Apply sends what is
+ * ticked through the write tools, a dry run before each call, as the pane does. Nothing may touch
+ * Zotero at module load: this file is loaded when the plugin starts.
  */
-import { type BatchJob, type BatchOutcome, runBatch } from "../assistant/batch.js";
+import { type BatchJob, type BatchOutcome, type Ticked, planBulkApply, runBatch } from "../assistant/batch.js";
 import { CancelledError } from "../assistant/transport.js";
 import { type ActionSettings, actionSettings, libraryTags } from "../assistant/zotero.js";
-import { type ActionKind, type ActionResult, RUNNING_LABEL, computeAction } from "./actions.js";
-import { buildInto, releaseRun, renderRun, type BulkRunView } from "./bulk-view.js";
+import { runTool } from "../mcp/runner.js";
+import type { ToolDefinition } from "../mcp/tool.js";
+import { writeTools } from "../tools/write.js";
+import { type ActionKind, type ActionResult, RUNNING_LABEL, computeAction, summaryNoteArgs } from "./actions.js";
+import { type BulkHandlers, buildInto, releaseRun, renderRun, tickedOf, type BulkRunView } from "./bulk-view.js";
 import { deleteState, setState, states } from "./state.js";
 
 export const BULK_MAX_ITEMS = 100;
@@ -18,9 +21,11 @@ export const BULK_CONCURRENCY = 3;
 
 const BULK_URL = "chrome://aiops-zotero-mcp/content/bulk.xhtml";
 const BULK_FEATURES = "chrome,resizable,centerscreen,dialog=no,width=760,height=600";
+const HANDLED_IN_PANE = "Skipped: handled in the item's pane";
 
 interface BulkRun extends BulkRunView {
-  /** Set by Stop, the window's unload, or a newer run replacing this one. */
+  /** Set by Stop, the window's unload, closeBulkAssistant, or a newer run replacing this one. After
+   * the run has finished it stops an apply in progress before its next call. */
   cancelled: boolean;
   /** The cancel function of every job in flight. */
   cancels: Set<() => void>;
@@ -46,6 +51,9 @@ export function openBulkAssistant(kind: ActionKind, items: ZoteroAPI.Item[]): vo
     outcomes: new Array<BatchOutcome<ActionResult> | undefined>(items.length).fill(undefined),
     started: new Array<boolean>(items.length).fill(false),
     finished: false,
+    applying: false,
+    applied: false,
+    lines: new Array<string | undefined>(items.length).fill(undefined),
     cancelled: false,
     cancels: new Set(),
   };
@@ -65,8 +73,9 @@ export function closeBulkAssistant(): void {
 
 function stopRun(): void {
   const run = current;
-  if (!run || run.finished) return;
-  run.cancelled = true;
+  if (!run) return;
+  run.cancelled = true; // also read by an apply in progress, before each call
+  if (run.finished) return;
   for (const cancel of run.cancels) cancel();
 }
 
@@ -188,13 +197,83 @@ function outcomeOf(error: unknown): BatchOutcome<ActionResult> {
     : { status: "error", message: error instanceof Error ? error.message : String(error) };
 }
 
+// ---------------------------------------------------------------- the apply
+
+let writeToolMap: ReadonlyMap<string, ToolDefinition> | undefined;
+function writeToolsByName(): ReadonlyMap<string, ToolDefinition> {
+  return (writeToolMap ??= new Map(writeTools.map((t) => [t.name, t as unknown as ToolDefinition])));
+}
+
+/** Apply what is ticked: items whose pane no longer shows this run's result are left out; the rest
+ * are planned with planBulkApply and sent one call after another, each a dry run first. Every line
+ * is written to the row and to the item's pane state. Closing the window lets the call in flight
+ * finish and sends no further call. */
+async function applyRun(run: BulkRun): Promise<void> {
+  if (bulk.applying || !run.finished || run.applied || current !== run) return;
+  const libraryID = run.items[0]?.libraryID;
+  const indexOf = new Map(run.items.map((item, index) => [item.id, index]));
+  const ticked: Ticked[] = [];
+  for (const row of tickedOf(run)) {
+    const index = indexOf.get(row.itemID);
+    if (index === undefined) continue;
+    const outcome = run.outcomes[index];
+    if (outcome?.status !== "done" || states.get(row.itemID) !== outcome.value) {
+      run.lines[index] = HANDLED_IN_PANE;
+      continue;
+    }
+    ticked.push(run.kind === "summary" ? { itemID: row.itemID, key: row.key, note: row.value[0] } : { itemID: row.itemID, key: row.key, add: row.value });
+  }
+  const calls = libraryID === undefined ? [] : planBulkApply(run.kind, libraryID, ticked);
+  bulk.applying = true;
+  run.applying = true;
+  renderRun(run);
+  try {
+    for (const call of calls) {
+      if (run.cancelled) break;
+      // A summary is saved exactly as the pane's Save as note saves it: under a regular item, or in
+      // a standalone attachment's collections.
+      const item = run.kind === "summary" ? Zotero.Items.get(call.itemIDs[0]) : undefined;
+      const args = item ? summaryNoteArgs(item, String(call.args.text)) : call.args;
+      for (const id of call.itemIDs) if (Zotero.Items.get(id)) setState(id, { status: "applying", message: "Applying…" });
+      const line = await sendCall(call.tool, args, call.done);
+      for (const id of call.itemIDs) {
+        const index = indexOf.get(id);
+        if (index !== undefined) run.lines[index] = line;
+        if (Zotero.Items.get(id)) setState(id, { status: "done", message: line });
+        else deleteState(id);
+      }
+      if (current === run) renderRun(run);
+    }
+  } finally {
+    bulk.applying = false;
+    run.applying = false;
+    run.applied = true;
+    if (current === run) renderRun(run);
+  }
+}
+
+/** Dry run, then the real call; the line for the items the call is for. */
+async function sendCall(tool: string, args: Record<string, unknown>, done: string): Promise<string> {
+  const options = { logError: (e: unknown) => Zotero.logError(e) };
+  const preview = await runTool(writeToolsByName(), tool, { ...args, dry_run: true }, options);
+  if (preview.kind === "unknown") return "Nothing changed: unknown tool";
+  if (preview.isError) return `Nothing changed: ${preview.text}`;
+  const result = await runTool(writeToolsByName(), tool, { ...args, dry_run: false }, options);
+  if (result.kind === "unknown") return "Failed: unknown tool";
+  return result.isError ? `Failed: ${result.text}` : done;
+}
+
 // ---------------------------------------------------------------- the window
+
+function handlersFor(run: BulkRun): BulkHandlers {
+  return { onStop: () => stopRun(), onApply: () => void applyRun(run) };
+}
 
 function ensureWindow(run: BulkRun): void {
   if (win && !win.closed) {
     win.focus();
     const root = win.document.getElementById("root");
-    if (root) buildInto(root, run, () => stopRun());
+    if (root) buildInto(root, run, handlersFor(run));
     return;
   }
   const main = Zotero.getMainWindow();
@@ -207,7 +286,7 @@ function ensureWindow(run: BulkRun): void {
     () => {
       const root = opened.document.getElementById("root");
       if (!root) return;
-      if (current) buildInto(root, current, () => stopRun());
+      if (current) buildInto(root, current, handlersFor(current));
       // Only now: the initial about:blank page also fires unload when the real document replaces it.
       opened.addEventListener(
         "unload",
