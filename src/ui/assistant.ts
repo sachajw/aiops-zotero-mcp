@@ -71,6 +71,10 @@ export async function runAction(item: ZoteroAPI.Item, kind: ActionKind): Promise
 
 /** Dry run, then the real call; stops at the first error. */
 async function apply(itemID: number, tool: string, args: Record<string, unknown>, done: string): Promise<void> {
+  // Not while the item is busy elsewhere (the bulk window applying it, or a run): only a button
+  // drawn before that could still fire.
+  const busy = states.get(itemID)?.status;
+  if (busy === "running" || busy === "applying") return;
   setState(itemID, { status: "applying", message: "Applying…" });
   const preview = await runTool(WRITE_TOOLS, tool, { ...args, dry_run: true }, { logError: (e) => Zotero.logError(e) });
   if (preview.kind === "unknown" || preview.isError) {

@@ -35,6 +35,29 @@ describe("runBatch", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it("asks skipNow when a job's turn comes, and skips it with that reason without running it", async () => {
+    let busy = false;
+    const ran: number[] = [];
+    const job = (n: number) => ({
+      skipNow: () => (busy && n === 2 ? "already running" : undefined),
+      run: async () => {
+        ran.push(n);
+        busy = true; // job 2 becomes busy only after it was queued
+        return n;
+      },
+    });
+    const out = await runBatch([job(1), job(2), job(3)], { concurrency: 1, isCancelled: () => false });
+    expect(out).toEqual([{ status: "done", value: 1 }, { status: "skipped", reason: "already running" }, { status: "done", value: 3 }]);
+    expect(ran).toEqual([1, 3]);
+  });
+
+  it("reports cancelled rather than skipped once isCancelled() is true", async () => {
+    const skipNow = vi.fn(() => "already running");
+    const out = await runBatch([{ skipNow, run: async () => 1 }], { concurrency: 1, isCancelled: () => true });
+    expect(out).toEqual([{ status: "cancelled" }]);
+    expect(skipNow).not.toHaveBeenCalled();
+  });
+
   it("turns a rejection into an error entry and a CancelledError into cancelled", async () => {
     const out = await runBatch(
       [{ run: () => Promise.reject(new Error("boom")) }, { run: () => Promise.reject(new CancelledError()) }, { run: () => Promise.reject("plain") }],

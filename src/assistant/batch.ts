@@ -14,6 +14,9 @@ export type BatchOutcome<T> =
 export interface BatchJob<T> {
   /** When set, the job isn't run and comes back as skipped. */
   skip?: string;
+  /** Asked just before the job would start (after the cancel check): a reason means it isn't run
+   * and comes back as skipped with that reason, for conditions that can change while it waits. */
+  skipNow?(): string | undefined;
   run(onCancel: (cancel: () => void) => void): Promise<T>;
 }
 
@@ -33,11 +36,14 @@ export async function runBatch<T>(jobs: readonly BatchJob<T>[], options: BatchOp
   let next = 0;
 
   const runOne = async (job: BatchJob<T>, index: number): Promise<void> => {
+    let late: string | undefined;
     try {
       if (job.skip !== undefined) {
         outcomes[index] = { status: "skipped", reason: job.skip };
       } else if (options.isCancelled()) {
         outcomes[index] = { status: "cancelled" };
+      } else if ((late = job.skipNow?.()) !== undefined) {
+        outcomes[index] = { status: "skipped", reason: late };
       } else {
         try {
           // The job hands us its stop function here; stopping a running job is the caller's business

@@ -22,6 +22,7 @@ export const BULK_CONCURRENCY = 3;
 const BULK_URL = "chrome://aiops-zotero-mcp/content/bulk.xhtml";
 const BULK_FEATURES = "chrome,resizable,centerscreen,dialog=no,width=760,height=600";
 const HANDLED_IN_PANE = "Skipped: handled in the item's pane";
+const REMOVED = "Nothing changed: the item was removed from the library.";
 
 interface BulkRun extends BulkRunView {
   /** Set by Stop, the window's unload, closeBulkAssistant, or a newer run replacing this one. After
@@ -138,7 +139,14 @@ function skipReason(item: ZoteroAPI.Item, kind: ActionKind, firstLibraryID: numb
   if (item.parentItemID !== false) return "child attachment";
   if (kind === "collections" && !item.isTopLevelItem()) return "a child item";
   if (kind === "related" && !item.isRegularItem()) return "not a regular item";
-  if (states.get(item.id)?.status === "running") return "already running";
+  return busyReason(item.id);
+}
+
+/** An item whose own pane is fetching a suggestion or applying one is left to the pane. */
+function busyReason(itemID: number): string | undefined {
+  const status = states.get(itemID)?.status;
+  if (status === "running") return "already running";
+  if (status === "applying") return "being applied in its pane";
   return undefined;
 }
 
@@ -153,6 +161,16 @@ function makeJob(
 ): BatchJob<ActionResult> {
   return {
     skip,
+    // Checked again when the job's turn comes: the item may have been started from its pane while
+    // it was queued. The row says so at once; the pane's own run is left alone.
+    skipNow: () => {
+      const reason = busyReason(item.id);
+      if (reason !== undefined) {
+        run.outcomes[index] = { status: "skipped", reason };
+        renderRun(run);
+      }
+      return reason;
+    },
     run: async (onCancel) => {
       run.started[index] = true;
       renderRun(run); // the row moves from Queued to Running…
@@ -221,11 +239,24 @@ async function applyRun(run: BulkRun): Promise<void> {
       run.lines[index] = HANDLED_IN_PANE;
       continue;
     }
+    // Left out before planning: items ticked for the same set share one call, and a missing key
+    // would fail it for all of them.
+    if (!Zotero.Items.get(row.itemID)) {
+      run.lines[index] = REMOVED;
+      deleteState(row.itemID);
+      continue;
+    }
     ticked.push(run.kind === "summary" ? { itemID: row.itemID, key: row.key, note: row.value[0] } : { itemID: row.itemID, key: row.key, add: row.value });
   }
   const calls = libraryID === undefined ? [] : planBulkApply(run.kind, libraryID, ticked);
   bulk.applying = true;
   run.applying = true;
+  // Every planned item shows Applying… in its pane from the start, so the pane can't apply the
+  // same suggestion again while earlier calls run; one shared object, so the ones never sent (the
+  // window closed) can be told apart and get their result back.
+  const applying = { status: "applying", message: "Applying…" } as const;
+  const pending = new Set(calls.flatMap((call) => call.itemIDs));
+  for (const id of pending) setState(id, applying);
   renderRun(run);
   try {
     for (const call of calls) {
@@ -234,9 +265,9 @@ async function applyRun(run: BulkRun): Promise<void> {
       // a standalone attachment's collections.
       const item = run.kind === "summary" ? Zotero.Items.get(call.itemIDs[0]) : undefined;
       const args = item ? summaryNoteArgs(item, String(call.args.text)) : call.args;
-      for (const id of call.itemIDs) if (Zotero.Items.get(id)) setState(id, { status: "applying", message: "Applying…" });
       const line = await sendCall(call.tool, args, call.done);
       for (const id of call.itemIDs) {
+        pending.delete(id);
         const index = indexOf.get(id);
         if (index !== undefined) run.lines[index] = line;
         if (Zotero.Items.get(id)) setState(id, { status: "done", message: line });
@@ -245,6 +276,13 @@ async function applyRun(run: BulkRun): Promise<void> {
       if (current === run) renderRun(run);
     }
   } finally {
+    for (const id of pending) {
+      const index = indexOf.get(id);
+      const outcome = index === undefined ? undefined : run.outcomes[index];
+      if (states.get(id) !== applying) continue;
+      if (Zotero.Items.get(id) && outcome?.status === "done") setState(id, outcome.value);
+      else deleteState(id);
+    }
     bulk.applying = false;
     run.applying = false;
     run.applied = true;
