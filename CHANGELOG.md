@@ -1,3 +1,25 @@
+## v0.16.0 (2026-12-23)
+
+### Chores
+
+- keep ticks in finished bulk rows while later rows run
+- count jobs stopped before they started
+- address the review of the bulk window
+- share the Assistant's per-item action and state between modules
+
+### Docs
+
+- README explains the Assistant actions on many selected items
+- implementation plan for bulk selections, Part B
+
+### Features
+
+- apply ticked suggestions from the bulk window
+- tick suggestions in the bulk window, and discard them
+- Assistant menu actions run on up to 100 selected items in a review window
+- planBulkApply turns ticked suggestions into tool calls
+- runBatch runs jobs a few at a time, with skip and cancel
+
 ## v0.15.0 (2026-12-22)
 
 ### Bug Fixes
