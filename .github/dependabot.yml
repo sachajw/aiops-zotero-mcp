@@ -1,0 +1,13 @@
+# Dependabot: security updates only, with commit messages that pass the repo's commit check
+# (.cz.toml schema_pattern, enforced by .github/workflows/commitizen.yml).
+# Dependabot adds ": " after a prefix that ends in a letter, so commits read "🛠  BUILD: Bump …".
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # 0 turns version updates off; security updates still use this entry's settings.
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "🛠  BUILD"
